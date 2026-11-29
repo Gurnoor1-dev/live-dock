@@ -11,10 +11,10 @@ type Aircraft={id:string;registration:string};
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const unwrap=<T,>(v:T[]|{items?:T[]}|null|undefined):T[]=>Array.isArray(v)?v:(v?.items||[]);
-async function disableDiscordRequest(messageId:string|null,channelId:string|null){
+async function disableDiscordRequest(messageId:string|null,channelId:string|null,decision:"approved"|"rejected"){
  const token=process.env.DISCORD_BOT_TOKEN;
  if(!token||!messageId||!channelId)return;
- try{await fetch(`https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`,{method:"PATCH",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},body:JSON.stringify({components:[]}),cache:"no-store"});}catch{}
+ try{await fetch(`https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`,{method:"PATCH",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},body:JSON.stringify({content:"Crew request "+decision+" in Live Dock.",components:[],allowed_mentions:{parse:[]}}),cache:"no-store"});}catch{}
 }
 
 export async function GET(){
@@ -52,8 +52,11 @@ export async function POST(request:NextRequest){
    if(action==="reject"){
     await db.update(crewRequests).set({status:"rejected",decidedAt:new Date()}).where(eq(crewRequests.id,requestId));
     const [cfg]=await db.select({crewRequestsChannelId:discordIntegrations.crewRequestsChannelId}).from(discordIntegrations).where(eq(discordIntegrations.id,"virtual-blue")).limit(1);
-    await disableDiscordRequest(crewRequest.discordMessageId,cfg?.crewRequestsChannelId||null);
-    await db.insert(auditLogs).values({id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_rejected",targetType:"crew_request",targetId:requestId,metadata:{seat:crewRequest.seat,pilotIfcUserId:crewRequest.pilotIfcUserId,source:"crew_management"}});
+    await disableDiscordRequest(crewRequest.discordMessageId,cfg?.crewRequestsChannelId||null,"rejected");
+    await db.insert(auditLogs).values([
+     {id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_rejected",targetType:"crew_request",targetId:requestId,metadata:{seat:crewRequest.seat,pilotIfcUserId:crewRequest.pilotIfcUserId,source:"crew_management"}},
+     {id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_rejected",targetType:"pilot",targetId:crewRequest.pilotIfcUserId,metadata:{scheduleId:crewRequest.scheduleId,seat:crewRequest.seat}}
+    ]);
     return NextResponse.json({success:true});
    }
    try{
@@ -73,7 +76,7 @@ export async function POST(request:NextRequest){
      {id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_approved",targetType:"pilot",targetId:crewRequest.pilotIfcUserId,metadata:{scheduleId:schedule.id,callsign:schedule.callsign,seat:crewRequest.seat}}
     ]);
     const [cfg]=await db.select({crewRequestsChannelId:discordIntegrations.crewRequestsChannelId}).from(discordIntegrations).where(eq(discordIntegrations.id,"virtual-blue")).limit(1);
-    await disableDiscordRequest(crewRequest.discordMessageId,cfg?.crewRequestsChannelId||null);
+    await disableDiscordRequest(crewRequest.discordMessageId,cfg?.crewRequestsChannelId||null,"approved");
     return NextResponse.json({success:true});
    }catch(error){
     await db.update(crewRequests).set({status:"failed",failureCode:error instanceof Error?error.message.slice(0,180):"assignment_failed"}).where(eq(crewRequests.id,requestId)).catch(()=>undefined);
