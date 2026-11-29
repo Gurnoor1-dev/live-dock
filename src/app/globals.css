@@ -1229,3 +1229,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .maintenance-entry p{font-size:10px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:850px){.management-form-grid{grid-template-columns:1fr 1fr}.fleet-management-grid{grid-template-columns:1fr}.fleet-management-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.management-form-grid{grid-template-columns:1fr}.management-row{align-items:flex-start;flex-wrap:wrap}.management-row .status-pill,.management-row .row-action{margin-left:45px}.pilot-profile-hero{align-items:flex-start;padding:16px}.pilot-profile-avatar{width:48px;height:48px;flex-basis:48px}.pilot-profile-identity h2{font-size:18px}.fleet-management-list{grid-template-columns:1fr}.management-row time{margin-left:45px}}
+
+.crew-request-actions{display:flex;gap:7px;margin-top:7px;flex-wrap:wrap}.crew-request-actions .row-action{font-size:9px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}.crew-request-actions .row-action.danger{color:var(--red)}
