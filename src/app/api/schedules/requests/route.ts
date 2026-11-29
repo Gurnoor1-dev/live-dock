@@ -4,6 +4,7 @@ import { and,eq,inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { appUsers,crewRequests,discordIntegrations } from "@/lib/db/schema";
 import { crewRequestMessage,sendDiscordMessage } from "@/lib/discord/components";
+import { runCrewReconciliation } from "@/lib/automation/worker";
 import { ifFetch,ORGANIZATION_ID,requireIFSession } from "@/lib/infinite-flight/server";
 type Crew={userId:string;role:number};
 type Schedule={id:string;callsign:string;aircraftId:string;originIcao:string;destinationIcao:string;status:number;isTimeless:boolean;scheduledDepartureUtc?:string;crew?:Crew[]};
@@ -37,6 +38,7 @@ export async function POST(request:NextRequest){
   const schedules=Array.isArray(raw)?raw:raw.items||[];
   const schedule=schedules.find(s=>s.id===scheduleId);
   if(!schedule||![1,2,3,4].includes(schedule.status))return NextResponse.json({error:"This schedule is no longer available."},{status:409});
+  await runCrewReconciliation(session,schedules);
   const crew=schedule.crew||[];
   const captainAssigned=crew.some(c=>c.role===0);
   const firstOfficerAssigned=crew.some(c=>c.role===1);
