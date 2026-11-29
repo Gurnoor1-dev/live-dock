@@ -1140,3 +1140,44 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .dispatch-page .dispatch-metrics{gap:0}
   .dispatch-page .dispatch-metrics>div{padding:14px 13px}
 }
+
+
+/* Operations Control Center */
+.operations-control-card{border-color:#dfe9f5;background:linear-gradient(180deg,var(--surface),var(--surface-2))}
+.operations-control-card>.section-head .outline-button{white-space:nowrap}
+.operations-two-column{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:15px}
+.operations-panel{min-width:0;border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:15px}
+.operations-panel .section-head{margin-bottom:12px}
+.operations-panel .section-head h3{font:700 12px Manrope,sans-serif;margin:0 0 4px}
+.operations-panel .section-head p{font-size:10px;color:var(--muted);margin:0}
+.operations-panel .activity-list{display:grid}
+.operations-panel .activity-row{display:flex;align-items:center;gap:9px;padding:11px 0;border-top:1px solid var(--line);min-width:0}
+.operations-panel .activity-row>span:nth-child(2){display:grid;gap:4px;min-width:0;flex:1}
+.operations-panel .activity-row b{font-size:10px;white-space:normal}
+.operations-panel .activity-row small{font-size:9px;color:var(--muted);white-space:normal;line-height:1.5}
+.operations-panel .activity-row time{font-size:9px;color:var(--muted);white-space:nowrap}
+.operations-panel .activity-mark{height:29px;width:29px;flex:0 0 29px;border-radius:8px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center}
+.operations-panel .table-wrap{max-height:340px}
+.operations-panel table{min-width:500px}
+.operations-panel td{white-space:normal;vertical-align:top}
+.operations-health-list,.automation-health-list{display:grid}
+.automation-health-row{display:flex;align-items:center;gap:9px;padding:11px 0;border-top:1px solid var(--line);min-width:0}
+.automation-health-row>span:nth-child(2){display:grid;gap:4px;flex:1;min-width:0}
+.automation-health-row b{font-size:10px}
+.automation-health-row small{font-size:9px;color:var(--muted);line-height:1.5}
+.automation-health-icon{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--green-soft);color:var(--green);flex:0 0 28px}
+.automation-error{color:var(--red)!important;white-space:normal;overflow-wrap:anywhere}
+.status-pill{display:inline-flex;align-items:center;justify-content:center;border-radius:20px;padding:5px 8px;font-size:9px;font-weight:700;line-height:1.2;background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.status-pill.live,.status-pill.completed,.status-pill.sent{background:var(--green-soft);color:var(--green)}
+.status-pill.pending,.status-pill.processing,.status-pill.approved,.status-pill.open{background:var(--blue-soft);color:var(--blue)}
+.status-pill.failed,.status-pill.expired,.status-pill.rejected{background:#fff0f0;color:var(--red)}
+.status-pill.claimed{background:var(--green-soft);color:var(--green)}
+.operations-reconciliation{display:flex;align-items:center;gap:10px;padding:12px 14px;margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.operations-reconciliation>span:nth-child(2){display:grid;gap:4px;flex:1}
+.operations-reconciliation b{font-size:10px}
+.operations-reconciliation small,.operations-footnote{font-size:9px;color:var(--muted);line-height:1.6}
+.operations-footnote{margin-top:10px;text-align:right}
+.spin{animation:operations-spin 1s linear infinite}
+@keyframes operations-spin{to{transform:rotate(360deg)}}
+@media(max-width:900px){.operations-two-column{grid-template-columns:1fr}}
+@media(max-width:600px){.operations-control-card>.section-head{align-items:flex-start}.operations-control-card>.section-head .outline-button{padding:0 9px;font-size:9px}.operations-panel{padding:12px}.operations-reconciliation{align-items:flex-start;flex-wrap:wrap}.operations-reconciliation .status-pill{margin-left:28px}.operations-footnote{text-align:left}}
