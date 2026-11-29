@@ -42,7 +42,7 @@ export async function runCrewReconciliation(session?:IFSession,scheduleRows?:Sch
    if(request.status!=="completed"){
     const changed=await db.update(crewRequests).set({status:"completed",failureCode:null,decidedAt:request.decidedAt||new Date()}).where(and(eq(crewRequests.id,request.id),eq(crewRequests.status,request.status))).returning({id:crewRequests.id});
     if(changed.length){
-     const [active]=await db.select({id:activeCrewAssignments.id}).from(activeCrewAssignments).where(and(eq(activeCrewAssignments.scheduleId,request.scheduleId),eq(activeCrewAssignments.pilotIfcUserId,request.pilotIfcUserId),eq(activeCrewAssignments.status,"assigned"))).limit(1);
+     const [active]=await db.select({id:activeCrewAssignments.id}).from(activeCrewAssignments).where(and(eq(activeCrewAssignments.scheduleId,request.scheduleId),eq(activeCrewAssignments.pilotIfcUserId,request.pilotIfcUserId),eq(activeCrewAssignments.seat,request.seat),eq(activeCrewAssignments.status,"assigned"))).limit(1);
      if(!active){
       await db.update(activeCrewAssignments).set({status:"released"}).where(and(eq(activeCrewAssignments.scheduleId,request.scheduleId),eq(activeCrewAssignments.seat,request.seat),eq(activeCrewAssignments.status,"assigned")));
       await db.insert(activeCrewAssignments).values({id:randomUUID(),scheduleId:request.scheduleId,aircraftId:request.aircraftId,pilotIfcUserId:request.pilotIfcUserId,seat:request.seat,requestId:request.id,status:"assigned"});
