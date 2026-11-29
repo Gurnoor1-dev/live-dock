@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest,NextResponse } from "next/server";
 import { and,desc,eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { activeCrewAssignments,appUsers,auditLogs,crewRequests,discordIntegrations } from "@/lib/db/schema";
+import { activeCrewAssignments,appSettings,appUsers,auditLogs,crewRequests,discordIntegrations } from "@/lib/db/schema";
 import { ifFetch,ORGANIZATION_ID,requireIFSession,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
 type Crew={userId:string;username?:string|null;role:number};
 type Schedule={id:string;callsign:string;aircraftId:string;status:number;originIcao:string;destinationIcao:string;crew?:Crew[]};
@@ -20,12 +20,18 @@ async function disableDiscordRequest(messageId:string|null,channelId:string|null
 export async function GET(){
  try{
   const {session,identity}=await requireIFSession();await requireOrganizationAdmin(session);
-  const [scheduleRaw,memberRaw,aircraftRaw,requests,users]=await Promise.all([
+  const db=getDb();
+  const [stored,requests,users]=await Promise.all([
+   db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"workspace_snapshot:"+identity.id)).limit(1),
+   db.select().from(crewRequests).orderBy(desc(crewRequests.createdAt)).limit(100),
+   db.select({ifcUserId:appUsers.ifcUserId,discordUsername:appUsers.discordUsername,discordUserId:appUsers.discordUserId,onboardingCompletedAt:appUsers.onboardingCompletedAt}).from(appUsers)
+  ]);
+  const saved=stored[0]?.value as {expiresAt?:number;snapshot?:{schedules?:Schedule[];members?:Member[];aircraft?:Aircraft[]}}|undefined;
+  const snapshot=saved?.snapshot&&Number(saved.expiresAt)>Date.now()?saved.snapshot:null;
+  const [scheduleRaw,memberRaw,aircraftRaw]=snapshot?[snapshot.schedules||[],snapshot.members||[],snapshot.aircraft||[]]:await Promise.all([
    ifFetch<Schedule[]|{items?:Schedule[]}>(`/live/organizations/${ORGANIZATION_ID}/schedules?page=1&pageSize=100`,session),
    ifFetch<Member[]|{items?:Member[]}>(`/live/organizations/${ORGANIZATION_ID}/members`,session),
-   ifFetch<Aircraft[]>(`/live/organizations/${ORGANIZATION_ID}/aircraft`,session),
-   getDb().select().from(crewRequests).orderBy(desc(crewRequests.createdAt)).limit(100),
-   getDb().select({ifcUserId:appUsers.ifcUserId,discordUsername:appUsers.discordUsername,discordUserId:appUsers.discordUserId,onboardingCompletedAt:appUsers.onboardingCompletedAt}).from(appUsers)
+   ifFetch<Aircraft[]>(`/live/organizations/${ORGANIZATION_ID}/aircraft`,session)
   ]);
   const schedules=unwrap(scheduleRaw),members=unwrap(memberRaw),registry=new Map(users.map(u=>[u.ifcUserId,u]));
   const registrations=new Map((aircraftRaw||[]).map(a=>[a.id,a.registration]));
