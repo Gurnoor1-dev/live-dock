@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and,eq,inArray } from "drizzle-orm";
+import { and,eq,inArray,like } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { activeCrewAssignments,adminOperatorCredentials,appSettings,appUsers,auditLogs,automationAlerts,crewRequests,discordIntegrations,featureSettings,notificationOutbox } from "@/lib/db/schema";
 import { getIFRateLimit,ifFetch,ORGANIZATION_ID,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
@@ -73,14 +73,14 @@ export async function runCrewReconciliation(session?:IFSession,scheduleRows?:Sch
 }
 export async function recordAutomationRun(name:string,startedAt:number,result?:unknown,error?:unknown){
  const db=getDb();
- const value={lastRunAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-startedAt),status:error?"error":"ok",result:error?undefined:result,error:error instanceof Error?error.message:String(error||"")};
+ const value={lastRunAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-startedAt),status:error?"error":"ok",result:error?undefined:result,error:error instanceof Error?error.message.slice(0,500):String(error||"").slice(0,500)};
  const key="automation_health:"+name;
  await db.insert(appSettings).values({key,value,updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value,updatedAt:new Date()}});
  return value;
 }
 export async function getAutomationHealth(){
- const rows=await getDb().select({key:appSettings.key,value:appSettings.value}).from(appSettings);
- return Object.fromEntries(rows.filter(row=>row.key.startsWith("automation_health:")).map(row=>[row.key.slice("automation_health:".length),row.value]));
+ const rows=await getDb().select({key:appSettings.key,value:appSettings.value}).from(appSettings).where(like(appSettings.key,"automation_health:%"));
+ return Object.fromEntries(rows.map(row=>[row.key.slice("automation_health:".length),row.value]));
 }
 
 export async function runAutoCrew(){
