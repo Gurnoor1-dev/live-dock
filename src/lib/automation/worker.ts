@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and,eq,inArray,like } from "drizzle-orm";
+import { and,asc,eq,inArray,like } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { activeCrewAssignments,adminOperatorCredentials,appSettings,appUsers,auditLogs,automationAlerts,crewRequests,discordIntegrations,featureSettings,notificationOutbox } from "@/lib/db/schema";
 import { getIFRateLimit,ifFetch,ORGANIZATION_ID,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
@@ -112,18 +112,47 @@ export async function runScheduleReviser(){
  }catch(error){if(alertId)await getDb().update(automationAlerts).set({status:"failed"}).where(eq(automationAlerts.id,alertId));results.push({registration:item.registration,error:error instanceof Error?error.message:"reviser_failed"});if((error as {status?:number})?.status===429)break}}
  return{scanned:batch.length,results};
 }
+
+async function retryNotificationOutbox(){
+ const db=getDb();
+ const rows=await db.select().from(notificationOutbox).where(inArray(notificationOutbox.status,["pending","failed","processing"])).orderBy(asc(notificationOutbox.createdAt)).limit(20);
+ const results:Array<Record<string,unknown>>=[];
+ for(const row of rows){
+  const now=Date.now();
+  const next=row.nextAttemptAt?new Date(row.nextAttemptAt).getTime():0;
+  if(next>now)continue;
+  if(row.status==="processing"&&(!row.nextAttemptAt&&now-new Date(row.createdAt).getTime()<5*60*1000))continue;
+  const [stored]=await db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"notifier_delivery:"+row.entityId)).limit(1);
+  const delivery=stored?.value as {channelId?:string;payload?:Record<string,unknown>}|undefined;
+  if(!delivery?.channelId||!delivery.payload)continue;
+  const claimed=await db.update(notificationOutbox).set({status:"retrying",attempts:row.attempts+1,nextAttemptAt:new Date(now+2*60*1000)}).where(and(eq(notificationOutbox.id,row.id),eq(notificationOutbox.status,row.status))).returning({id:notificationOutbox.id});
+  if(!claimed.length)continue;
+  try{
+   await sendDiscordMessage(delivery.channelId,delivery.payload);
+   await db.update(notificationOutbox).set({status:"sent",nextAttemptAt:null}).where(eq(notificationOutbox.id,row.id));
+   results.push({entityId:row.entityId,status:"sent",attempt:row.attempts+1});
+  }catch(error){
+   const attempts=row.attempts+1;
+   const delay=Math.min(60*60*1000,30*1000*Math.pow(2,Math.min(attempts-1,7)));
+   await db.update(notificationOutbox).set({status:"failed",nextAttemptAt:new Date(Date.now()+delay)}).where(eq(notificationOutbox.id,row.id));
+   results.push({entityId:row.entityId,status:"failed",attempt:attempts,error:error instanceof Error?error.message:"delivery_failed"});
+  }
+ }
+ return results;
+}
+
 export async function runNotifier(){
  const operator=await admin();const {aircraft,schedules}=await fleetData(operator.session);const reconciliation=await runCrewReconciliation(operator.session,schedules);
- const cfg=await integration();if(!cfg.notifierChannelId)return{skipped:true,reason:"channel_missing",reconciliation};const batchSize=safeBatchSize(operator.quota.remaining,1);if(batchSize<1)return{skipped:true,reason:"rate_limit_budget",reconciliation};const batch=await nextAircraftBatch("notifier",aircraft,batchSize);const results:Array<Record<string,unknown>>=[];
+ const cfg=await integration();const retries=await retryNotificationOutbox();if(!cfg.notifierChannelId)return{skipped:true,reason:"channel_missing",reconciliation,retries};const batchSize=safeBatchSize(operator.quota.remaining,1);if(batchSize<1)return{skipped:true,reason:"rate_limit_budget",reconciliation,retries};const batch=await nextAircraftBatch("notifier",aircraft,batchSize);const results:Array<Record<string,unknown>>=[];
  for(const item of batch){let outboxId:string|undefined;let attemptNumber=1;try{
   const history=await ifFetch<Flight[]|{items?:Flight[]}>(`/live/aircraft/${item.id}/flights?page=1&pageSize=1`,operator.session);const latest=Array.isArray(history)?history[0]:(history.items||[])[0];if(!latest?.id||latest.status!==1||!latest.actualArrivalUtc){results.push({registration:item.registration,eligible:false});continue}
   const key="notifier_cursor_"+item.id;const [cursor]=await getDb().select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,key)).limit(1);const previous=String((cursor?.value as {flightId?:string}|undefined)?.flightId||"");if(!previous){await getDb().insert(appSettings).values({key,value:{flightId:latest.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{flightId:latest.id},updatedAt:new Date()}});results.push({registration:item.registration,initialized:true});continue}if(previous===latest.id){results.push({registration:item.registration,notified:false});continue}
   const next=schedules.filter(s=>s.aircraftId===item.id&&s.status===1&&s.originIcao===latest.destinationIcao).sort((a,b)=>a.sequence-b.sequence)[0];const pilot=next?.crew?.find(c=>c.role===0)||next?.crew?.find(c=>c.role===1);if(!next||!pilot){results.push({registration:item.registration,notified:false,reason:"no_next_leg"});continue}
   const [appUser]=await getDb().select().from(appUsers).where(eq(appUsers.ifcUserId,pilot.userId)).limit(1);if(!appUser?.discordUserId){results.push({registration:item.registration,notified:false,reason:"discord_not_linked"});continue}
-  const [existing]=await getDb().select().from(notificationOutbox).where(eq(notificationOutbox.entityId,latest.id)).limit(1);if(existing?.status==="sent"){results.push({registration:item.registration,duplicate:true});continue}if(existing?.status==="processing"&&existing.nextAttemptAt&&new Date(existing.nextAttemptAt).getTime()>Date.now()){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress",leaseUntil:existing.nextAttemptAt});continue}if(existing?.status==="processing"&&!existing.nextAttemptAt&&Date.now()-new Date(existing.createdAt).getTime()<5*60*1000){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress"});continue}if(existing?.nextAttemptAt&&new Date(existing.nextAttemptAt).getTime()>Date.now()){results.push({registration:item.registration,skipped:true,reason:"retry_backoff",nextAttemptAt:existing.nextAttemptAt});continue}outboxId=existing?.id||randomUUID();attemptNumber=(existing?.attempts||0)+1;if(existing)await getDb().update(notificationOutbox).set({status:"processing",attempts:attemptNumber,nextAttemptAt:new Date(Date.now()+2*60*1000)}).where(eq(notificationOutbox.id,outboxId));else await getDb().insert(notificationOutbox).values({id:outboxId,eventType:"notifier",entityId:latest.id,status:"processing",attempts:attemptNumber,nextAttemptAt:new Date(Date.now()+2*60*1000)});
-  const previousPilot=latest.pilotFlightTimes?.at(-1)?.username||latest.crew?.at(-1)?.username||"Virtual Blue pilot";await sendDiscordMessage(cfg.notifierChannelId,{...notifierMessage(previousPilot,item.registration,latest.destinationIcao||"Unknown",next.originIcao,next.destinationIcao,appUser.discordUserId),nonce:outboxId.replace(/-/g,"").slice(0,25),enforce_nonce:true});await getDb().update(notificationOutbox).set({status:"sent",nextAttemptAt:null}).where(eq(notificationOutbox.id,outboxId));await getDb().insert(appSettings).values({key,value:{flightId:latest.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{flightId:latest.id},updatedAt:new Date()}});results.push({registration:item.registration,notified:true});
+  const previousPilot=latest.pilotFlightTimes?.at(-1)?.username||latest.crew?.at(-1)?.username||"Virtual Blue pilot";const payload={...notifierMessage(previousPilot,item.registration,latest.destinationIcao||"Unknown",next.originIcao,next.destinationIcao,appUser.discordUserId),nonce:latest.id.replace(/-/g,"").slice(0,25),enforce_nonce:true};const deliveryKey="notifier_delivery:"+latest.id;await getDb().insert(appSettings).values({key:deliveryKey,value:{channelId:cfg.notifierChannelId,payload},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{channelId:cfg.notifierChannelId,payload},updatedAt:new Date()}});const [existing]=await getDb().select().from(notificationOutbox).where(eq(notificationOutbox.entityId,latest.id)).limit(1);if(existing?.status==="sent"){results.push({registration:item.registration,duplicate:true});continue}if(existing?.status==="retrying"){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress"});continue}if(existing?.status==="processing"&&existing.nextAttemptAt&&new Date(existing.nextAttemptAt).getTime()>Date.now()){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress",leaseUntil:existing.nextAttemptAt});continue}if(existing?.status==="processing"&&!existing.nextAttemptAt&&Date.now()-new Date(existing.createdAt).getTime()<5*60*1000){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress"});continue}if(existing?.nextAttemptAt&&new Date(existing.nextAttemptAt).getTime()>Date.now()){results.push({registration:item.registration,skipped:true,reason:"retry_backoff",nextAttemptAt:existing.nextAttemptAt});continue}outboxId=existing?.id||randomUUID();attemptNumber=(existing?.attempts||0)+1;if(existing)await getDb().update(notificationOutbox).set({status:"processing",attempts:attemptNumber,nextAttemptAt:new Date(Date.now()+2*60*1000)}).where(eq(notificationOutbox.id,outboxId));else await getDb().insert(notificationOutbox).values({id:outboxId,eventType:"notifier",entityId:latest.id,status:"processing",attempts:attemptNumber,nextAttemptAt:new Date(Date.now()+2*60*1000)});
+  await sendDiscordMessage(cfg.notifierChannelId,payload);await getDb().update(notificationOutbox).set({status:"sent",nextAttemptAt:null}).where(eq(notificationOutbox.id,outboxId));await getDb().insert(appSettings).values({key,value:{flightId:latest.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{flightId:latest.id},updatedAt:new Date()}});results.push({registration:item.registration,notified:true});
  }catch(error){if(outboxId){const delay=Math.min(60*60*1000,30*1000*Math.pow(2,Math.min(attemptNumber-1,7)));await getDb().update(notificationOutbox).set({status:"failed",nextAttemptAt:new Date(Date.now()+delay)}).where(eq(notificationOutbox.id,outboxId));}results.push({registration:item.registration,error:error instanceof Error?error.message:"notifier_failed"})}}
- return{scanned:batch.length,results,reconciliation};
+ return{scanned:batch.length,results,reconciliation,retries};
 }
 
 export async function getStickyCrewPanelStatus(){
