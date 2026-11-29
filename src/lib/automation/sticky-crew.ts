@@ -111,7 +111,7 @@ export async function stickyCrewScheduleSelection(discordId:string,values:string
  const key="sticky_crew_session:"+discordId;const [row]=await getDb().select().from(appSettings).where(eq(appSettings.key,key)).limit(1);if(!row)throw new Error("Your Sticky Crew selection expired. Start again from the panel.");
  const state=row.value as {aircraftIds?:string[];scheduleIds?:string[];seat?:string};
  await getDb().update(appSettings).set({value:{...state,scheduleIds:values},updatedAt:new Date()}).where(eq(appSettings.key,key));
- return{flags:32768|64,components:[{type:10,content:`**${values.length} schedule(s) selected.** Choose your seat, then submit your requests.`},{type:1,components:[{type:3,custom_id:"sticky:seat",placeholder:"Choose your crew seat…",min_values:1,max_values:1,options:[{label:"Captain",value:"captain"},{label:"First Officer",value:"first_officer"}]}]},{type:1,components:[{type:2,style:3,label:"Submit crew requests",custom_id:"sticky:confirm"}]}]};
+ return{flags:32768|64,components:[{type:10,content:`**${values.length} schedule(s) selected.** Live Dock will request Captain first, then First Officer only after a Captain is assigned in Infinite Flight.`},{type:1,components:[{type:2,style:3,label:"Submit crew requests",custom_id:"sticky:confirm"}]}]};
 }
 export async function stickyCrewSeatSelection(discordId:string,seat:string){
  if(seat!=="captain"&&seat!=="first_officer")throw new Error("Choose a valid crew seat.");
@@ -124,7 +124,7 @@ export async function submitStickyCrewRequests(discordId:string,operator:IFSessi
  const db=getDb();const key="sticky_crew_session:"+discordId;const [stateRow]=await db.select().from(appSettings).where(eq(appSettings.key,key)).limit(1);
  if(!stateRow)throw new Error("Your Sticky Crew selection expired. Start again from the panel.");
  const state=stateRow.value as {scheduleIds?:string[];seat?:string};
- if(!state.scheduleIds?.length||!["captain","first_officer"].includes(state.seat||""))throw new Error("Select at least one schedule and a crew seat first.");
+ if(!state.scheduleIds?.length)throw new Error("Select at least one schedule first.");
  const [pilot]=await db.select().from(appUsers).where(eq(appUsers.discordUserId,discordId)).limit(1);
  if(!pilot?.onboardingCompletedAt||!pilot.discordUserId)throw new Error("Link your Infinite Flight and Discord accounts in Live Dock before requesting a flight.");
  const [cfg]=await db.select().from(discordIntegrations).where(eq(discordIntegrations.id,"virtual-blue")).limit(1);
@@ -138,17 +138,17 @@ export async function submitStickyCrewRequests(discordId:string,operator:IFSessi
  for(const scheduleId of state.scheduleIds){
   const schedule=schedules.find(s=>s.id===scheduleId);
   if(!schedule||!REQUESTABLE.includes(schedule.status)){errors.push(scheduleId+": schedule unavailable");continue;}
-  const role=state.seat==="captain"?0:1;
-  await db.update(crewRequests).set({status:"completed"}).where(and(eq(crewRequests.scheduleId,scheduleId),eq(crewRequests.seat,state.seat!),eq(crewRequests.status,"approved")));
-  await db.update(activeCrewAssignments).set({status:"released"}).where(and(eq(activeCrewAssignments.scheduleId,scheduleId),eq(activeCrewAssignments.seat,state.seat!),eq(activeCrewAssignments.status,"assigned")));
-  if((schedule.crew||[]).some(c=>c.role===role)){errors.push(schedule.callsign+": seat already assigned");continue;}
-  const [pending]=await db.select({id:crewRequests.id}).from(crewRequests).where(and(eq(crewRequests.scheduleId,scheduleId),eq(crewRequests.seat,state.seat!),inArray(crewRequests.status,["pending","processing","approved"]))).limit(1);
-  if(pending){errors.push(schedule.callsign+": request already exists");continue;}
+  const crew=schedule.crew||[];
+  const seat:"captain"|"first_officer"=crew.some(c=>c.role===0)?"first_officer":"captain";
+  const role=seat==="captain"?0:1;
+  if(crew.some(c=>c.role===role)){errors.push(schedule.callsign+": seat already assigned");continue;}
+  const [pending]=await db.select({id:crewRequests.id}).from(crewRequests).where(and(eq(crewRequests.scheduleId,scheduleId),eq(crewRequests.seat,seat),inArray(crewRequests.status,["pending","processing","approved"]))).limit(1);
+  if(pending){errors.push(schedule.callsign+": "+(seat==="captain"?"Captain":"First Officer")+" request already exists");continue;}
   const id=randomUUID();
-  try{await db.insert(crewRequests).values({id,scheduleId,aircraftId:schedule.aircraftId,pilotIfcUserId:pilot.ifcUserId,seat:state.seat!,status:"pending"});}catch{errors.push(schedule.callsign+": seat has a pending request");continue;}
+  try{await db.insert(crewRequests).values({id,scheduleId,aircraftId:schedule.aircraftId,pilotIfcUserId:pilot.ifcUserId,seat,status:"pending"});}catch{errors.push(schedule.callsign+": seat has a pending request");continue;}
   const aircraft=(aircraftRaw||[]).find(a=>a.id===schedule.aircraftId);
   const departure=schedule.isTimeless?"**Anytime**":schedule.scheduledDepartureUtc?`<t:${Math.floor(new Date(schedule.scheduledDepartureUtc).getTime()/1000)}:F>`:"**Anytime**";
-  try{const {crewRequestMessage,sendDiscordMessage}=await import("@/lib/discord/components");const sent=await sendDiscordMessage(cfg.crewRequestsChannelId,crewRequestMessage({discordUserId:pilot.discordUserId,pilot:pilot.ifcUsername||"Infinite Flight pilot",requestId:id,registration:aircraft?.registration||"Aircraft",role:state.seat==="captain"?"Captain":"First Officer",origin:schedule.originIcao,destination:schedule.destinationIcao,departure}));await db.update(crewRequests).set({discordMessageId:sent.id}).where(eq(crewRequests.id,id));created.push(schedule.callsign);}catch{await db.update(crewRequests).set({status:"failed",failureCode:"discord_delivery_failed"}).where(eq(crewRequests.id,id));errors.push(schedule.callsign+": Discord delivery failed");}
+  try{const {crewRequestMessage,sendDiscordMessage}=await import("@/lib/discord/components");const sent=await sendDiscordMessage(cfg.crewRequestsChannelId,crewRequestMessage({discordUserId:pilot.discordUserId,pilot:pilot.ifcUsername||"Infinite Flight pilot",requestId:id,registration:aircraft?.registration||"Aircraft",role:seat==="captain"?"Captain":"First Officer",origin:schedule.originIcao,destination:schedule.destinationIcao,departure}));await db.update(crewRequests).set({discordMessageId:sent.id}).where(eq(crewRequests.id,id));created.push(schedule.callsign);}catch{await db.update(crewRequests).set({status:"failed",failureCode:"discord_delivery_failed"}).where(eq(crewRequests.id,id));errors.push(schedule.callsign+": Discord delivery failed");}
  }
  await publishStickyCrewPanel(operator);
  await db.delete(appSettings).where(eq(appSettings.key,key));
