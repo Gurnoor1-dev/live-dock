@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from "next/server";
 import { and,desc,eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { appUsers,auditLogs,crewRequests } from "@/lib/db/schema";
+import { appSettings,appUsers,auditLogs,crewRequests } from "@/lib/db/schema";
 import { ifFetch,ORGANIZATION_ID,requireIFSession,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
 type Member={userId:string;username:string|null;role:number;joinedAt:string;activeLifts:number};
 type Schedule={id:string;callsign:string;aircraftId:string;status:number;originIcao:string;destinationIcao:string;scheduledDepartureUtc?:string;isTimeless?:boolean;crew?:Array<{userId:string;username?:string|null;role:number}>};
@@ -13,13 +13,19 @@ export async function GET(request:NextRequest){
  try{
   const {session,identity}=await requireIFSession();const requested=request.nextUrl.searchParams.get("pilotId")||identity.id;
   if(requested!==identity.id)await requireOrganizationAdmin(session);
-  const [memberRaw,scheduleRaw,aircraftRaw,users,requests,audit]=await Promise.all([
+  const db=getDb();
+  const [stored,users,requests,audit]=await Promise.all([
+   db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"workspace_snapshot:"+identity.id)).limit(1),
+   db.select().from(appUsers).where(eq(appUsers.ifcUserId,requested)).limit(1),
+   db.select().from(crewRequests).where(eq(crewRequests.pilotIfcUserId,requested)).orderBy(desc(crewRequests.createdAt)).limit(50),
+   db.select().from(auditLogs).where(and(eq(auditLogs.targetType,"pilot"),eq(auditLogs.targetId,requested))).orderBy(desc(auditLogs.createdAt)).limit(30)
+  ]);
+  const saved=stored[0]?.value as {expiresAt?:number;snapshot?:{members?:Member[];schedules?:Schedule[];aircraft?:Aircraft[]}}|undefined;
+  const snapshot=saved?.snapshot&&Number(saved.expiresAt)>Date.now()?saved.snapshot:null;
+  const [memberRaw,scheduleRaw,aircraftRaw]=snapshot?[snapshot.members||[],snapshot.schedules||[],snapshot.aircraft||[]]:await Promise.all([
    ifFetch<Member[]|{items?:Member[]}>(`/live/organizations/${ORGANIZATION_ID}/members`,session),
    ifFetch<Schedule[]|{items?:Schedule[]}>(`/live/organizations/${ORGANIZATION_ID}/schedules?page=1&pageSize=100`,session),
-   ifFetch<Aircraft[]>(`/live/organizations/${ORGANIZATION_ID}/aircraft`,session),
-   getDb().select().from(appUsers).where(eq(appUsers.ifcUserId,requested)).limit(1),
-   getDb().select().from(crewRequests).where(eq(crewRequests.pilotIfcUserId,requested)).orderBy(desc(crewRequests.createdAt)).limit(50),
-   getDb().select().from(auditLogs).where(and(eq(auditLogs.targetType,"pilot"),eq(auditLogs.targetId,requested))).orderBy(desc(auditLogs.createdAt)).limit(30)
+   ifFetch<Aircraft[]>(`/live/organizations/${ORGANIZATION_ID}/aircraft`,session)
   ]);
   const member=unwrap(memberRaw).find(m=>m.userId===requested);if(!member)return NextResponse.json({error:"This pilot is not a current organisation member."},{status:404});
   const schedules=unwrap(scheduleRaw),registrations=new Map((aircraftRaw||[]).map(a=>[a.id,a.registration]));
