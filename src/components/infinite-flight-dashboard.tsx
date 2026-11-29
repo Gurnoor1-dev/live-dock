@@ -28,7 +28,7 @@ import Image from "next/image";
 import vbLogo from "@/assets/vb.png";
 import veyroLiveLogo from "@/assets/veyro-live.png";
 import maplibregl from "maplibre-gl";
-import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Compass, LogOut, Menu, Moon, Plane, PlaneTakeoff, Plug, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, UserRoundCog, X } from "lucide-react";
+import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Compass, LogOut, Menu, Moon, Plane, PlaneTakeoff, Plug, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, UserRoundCog, Users, X } from "lucide-react";
 
 type Organization={id:string;name:string;role:number;description?:string|null;worldType:number;operationType:number};
 type Aircraft={id:string;aircraftId:string;organizationId:string;registration:string;status:number;visibility:number;fleetPriority:number|null;fleetRank:number;isFleetActiveSlot:boolean};
