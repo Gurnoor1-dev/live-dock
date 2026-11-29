@@ -115,7 +115,7 @@ export async function runScheduleReviser(){
 
 async function retryNotificationOutbox(){
  const db=getDb();
- const rows=await db.select().from(notificationOutbox).where(inArray(notificationOutbox.status,["pending","failed","processing"])).orderBy(asc(notificationOutbox.createdAt)).limit(20);
+ const rows=await db.select().from(notificationOutbox).where(inArray(notificationOutbox.status,["pending","failed","processing","retrying"])).orderBy(asc(notificationOutbox.createdAt)).limit(20);
  const results:Array<Record<string,unknown>>=[];
  for(const row of rows){
   const now=Date.now();
@@ -125,7 +125,13 @@ async function retryNotificationOutbox(){
   const [stored]=await db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"notifier_delivery:"+row.entityId)).limit(1);
   const delivery=stored?.value as {channelId?:string;payload?:Record<string,unknown>;aircraftId?:string}|undefined;
   if(!delivery?.channelId||!delivery.payload)continue;
-  const claimed=await db.update(notificationOutbox).set({status:"retrying",attempts:row.attempts+1,nextAttemptAt:new Date(now+2*60*1000)}).where(and(eq(notificationOutbox.id,row.id),eq(notificationOutbox.status,row.status))).returning({id:notificationOutbox.id});
+  let claimFrom=row.status;
+  if(row.status==="processing"){
+   const reclaimed=await db.update(notificationOutbox).set({status:"retrying"}).where(and(eq(notificationOutbox.id,row.id),eq(notificationOutbox.status,"processing"))).returning({id:notificationOutbox.id});
+   if(!reclaimed.length)continue;
+   claimFrom="retrying";
+  }
+  const claimed=await db.update(notificationOutbox).set({status:"processing",attempts:row.attempts+1,nextAttemptAt:new Date(now+2*60*1000)}).where(and(eq(notificationOutbox.id,row.id),eq(notificationOutbox.status,claimFrom))).returning({id:notificationOutbox.id});
   if(!claimed.length)continue;
   try{
    await sendDiscordMessage(delivery.channelId,delivery.payload);
