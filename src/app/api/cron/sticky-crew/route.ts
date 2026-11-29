@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest,NextResponse } from "next/server";
-import { refreshStickyCrewPanel } from "@/lib/automation/worker";
+import { recordAutomationRun,refreshStickyCrewPanel } from "@/lib/automation/worker";
 
 export const runtime="nodejs";
 export const maxDuration=60;
@@ -13,6 +13,7 @@ function authorized(request:NextRequest){
 
 export async function GET(request:NextRequest){
  if(!authorized(request))return NextResponse.json({error:"Unauthorized"},{status:401});
- try{return NextResponse.json(await refreshStickyCrewPanel(),{headers:{"Cache-Control":"no-store"}})}
- catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Sticky Crew refresh failed."},{status:Number((error as {status?:number})?.status)||500,headers:{"Cache-Control":"no-store"}})}
+ const started=Date.now();
+ try{const result=await refreshStickyCrewPanel();await recordAutomationRun("sticky_crew",started,result);return NextResponse.json(result,{headers:{"Cache-Control":"no-store"}})}
+ catch(error){await recordAutomationRun("sticky_crew",started,undefined,error).catch(()=>undefined);return NextResponse.json({error:error instanceof Error?error.message:"Sticky Crew refresh failed."},{status:Number((error as {status?:number})?.status)||500,headers:{"Cache-Control":"no-store"}})}
 }
