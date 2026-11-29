@@ -60,7 +60,7 @@ function parseSuggestions(raw: string): ModelSuggestion[] | null {
 
 // Gemini 3.8 Flash supports structured output and Google Search grounding.
 // GEMINI_MODEL can override this default when the project has quota for another model.
-const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const model = process.env.GEMINI_MODEL || "gemini-3.7-flash";
 
 export async function POST(request: Request) {
   try {
