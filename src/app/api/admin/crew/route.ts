@@ -93,7 +93,7 @@ export async function POST(request:NextRequest){
   ]);
   const schedule=unwrap(scheduleRaw).find(s=>s.id===scheduleId),member=unwrap(memberRaw).find(m=>m.userId===pilotId);
   if(!schedule||![1,2,3,4].includes(schedule.status))return NextResponse.json({error:"This schedule is no longer editable."},{status:409});
-  if(!member)return NextResponse.json({error:"This pilot is not a current organisation member."},{status:404});
+  if(action==="assign"&&!member)return NextResponse.json({error:"This pilot is not a current organisation member."},{status:404});
   if(action==="assign"){
    const [fleetSetting]=await getDb().select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"fleet_management:"+schedule.aircraftId)).limit(1);
    const availability=String((fleetSetting?.value as {availability?:string}|undefined)?.availability||"operational");
