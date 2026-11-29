@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest,NextResponse } from "next/server";
 import { and,eq,inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { appUsers,crewRequests,discordIntegrations } from "@/lib/db/schema";
+import { appSettings,appUsers,crewRequests,discordIntegrations } from "@/lib/db/schema";
 import { crewRequestMessage,sendDiscordMessage } from "@/lib/discord/components";
 import { runCrewReconciliation } from "@/lib/automation/worker";
 import { ifFetch,ORGANIZATION_ID,requireIFSession } from "@/lib/infinite-flight/server";
@@ -38,6 +38,9 @@ export async function POST(request:NextRequest){
   const schedules=Array.isArray(raw)?raw:raw.items||[];
   const schedule=schedules.find(s=>s.id===scheduleId);
   if(!schedule||![1,2,3,4].includes(schedule.status))return NextResponse.json({error:"This schedule is no longer available."},{status:409});
+  const [fleetSetting]=await db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"fleet_management:"+schedule.aircraftId)).limit(1);
+  const fleetAvailability=String((fleetSetting?.value as {availability?:string}|undefined)?.availability||"operational");
+  if(fleetAvailability!=="operational")return NextResponse.json({error:"This aircraft is marked "+fleetAvailability+" in Fleet Management and is not accepting new crew requests."},{status:409});
   await runCrewReconciliation(session,schedules);
   const crew=schedule.crew||[];
   const captainAssigned=crew.some(c=>c.role===0);
