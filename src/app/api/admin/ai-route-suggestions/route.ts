@@ -20,14 +20,7 @@ type ModelSuggestion = {
   originIcao?: unknown;
   destinationIcao?: unknown;
 };
-type GeminiResponse = {
-  candidates?: Array<{
-    content?: { parts?: Array<{ text?: string }> };
-    finishReason?: string;
-  }>;
-  promptFeedback?: { blockReason?: string };
-  error?: { message?: string; status?: string; code?: number; details?: unknown[] };
-};
+type GroqResponse = { choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>; error?: { message?: string; type?: string; code?: string } };
 
 function airportsFrom(value: unknown): Airport[] {
   if (Array.isArray(value)) return value as Airport[];
@@ -58,18 +51,17 @@ function parseSuggestions(raw: string): ModelSuggestion[] | null {
   }
 }
 
-// Gemini 3.8 Flash supports structured output and Google Search grounding.
-// GEMINI_MODEL can override this default when the project has quota for another model.
-const model = process.env.GEMINI_MODEL || "gemini-3.7-flash";
+// GPT-OSS 120B supports strict JSON-schema structured outputs on Groq.
+const model = "openai/gpt-oss-120b";
 
 export async function POST(request: Request) {
   try {
     const { session } = await requireIFSession();
     await requireOrganizationAdmin(session);
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
-      return jsonError("Gemini is not configured. Add GEMINI_API_KEY to the server environment and redeploy.", 503);
+      return jsonError("Groq is not configured. Add GROQ_API_KEY to the server environment and redeploy.", 503);
     }
 
     const body = await request.json().catch(() => ({})) as { airline?: unknown };
@@ -101,103 +93,89 @@ export async function POST(request: Request) {
 
     const airportDirectory = [...airportMap.keys()].sort().join(",");
     const prompt = [
-      "Find 3 distinct CURRENT scheduled passenger routes operated by " + airline + ".",
-      "Use Google Search grounding to verify current operation; prefer the airline's official route map, timetable, or booking pages. Exclude announced-only, historical, charter, and unverified seasonal routes.",
+      "Find 3 distinct currently scheduled passenger routes operated by " + airline + ".",
+      "Use your best available knowledge of current airline schedules. Prefer routes known to be actively served; exclude announced-only, historical, charter, and clearly discontinued routes. Do not claim live verification or invent certainty.",
       "Return a published flight number for each route where possible. callsign is the airline flight number. For JetBlue use B6 followed by the published digits.",
       "Every originIcao and destinationIcao MUST be copied exactly from this allowed Infinite Flight ICAO list. Never invent or convert codes. If a real route cannot be represented by two listed airports, choose a different route.",
-      "flightType must be 1. Return exactly 3 unique routes and compact JSON matching this schema: { \"suggestions\": [{ \"callsign\": \"B6421\", \"flightType\": 1, \"originIcao\": \"XXXX\", \"destinationIcao\": \"YYYY\" }] }.",
+      "flightType must be 1. Return exactly 3 unique routes as JSON with a top-level suggestions array.", \"flightType\": 1, \"originIcao\": \"XXXX\", \"destinationIcao\": \"YYYY\" }] }.",
       "Allowed ICAO codes: " + airportDirectory
     ].join("\n");
 
-    // One grounded Gemini request per generation. Keep output short and structured;
-    // no second model call is needed for parsing or validation.
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
-        },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          tools: [{ google_search: {} }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 500,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: "OBJECT",
+    // One Groq request per generation, using GPT-OSS 120B strict structured output.
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: "You research airline routes and return only accurate structured data. Do not invent flight numbers or airport codes. Return JSON only." },
+          { role: "user", content: prompt }
+        ],
+        reasoning_effort: "medium",
+        max_completion_tokens: 900,
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "airline_route_suggestions",
+            strict: true,
+            schema: {
+              type: "object",
               properties: {
                 suggestions: {
-                  type: "ARRAY",
-                  minItems: 3,
-                  maxItems: 3,
+                  type: "array",
                   items: {
-                    type: "OBJECT",
+                    type: "object",
                     properties: {
-                      callsign: { type: "STRING" },
-                      flightType: { type: "INTEGER" },
-                      originIcao: { type: "STRING" },
-                      destinationIcao: { type: "STRING" }
+                      callsign: { type: "string" },
+                      flightType: { type: "integer", enum: [1] },
+                      originIcao: { type: "string" },
+                      destinationIcao: { type: "string" }
                     },
                     required: ["callsign", "flightType", "originIcao", "destinationIcao"],
-                    propertyOrdering: ["callsign", "flightType", "originIcao", "destinationIcao"]
+                    additionalProperties: false
                   }
                 }
               },
               required: ["suggestions"],
-              propertyOrdering: ["suggestions"]
+              additionalProperties: false
             }
           }
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(45000)
-      }
-    );
+        }
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(45000)
+    });
 
-    const result = await response.json().catch(() => ({})) as GeminiResponse;
+    const result = await response.json().catch(() => ({})) as GroqResponse;
+
     if (!response.ok) {
-      const message = result.error?.message || "Gemini returned HTTP " + response.status + ".";
+      const message = result.error?.message || "Groq returned HTTP " + response.status + ".";
       if (response.status === 429) {
         return NextResponse.json({
-          error: "Gemini quota was exceeded for " + model + ". The generator makes one Gemini request per generation. Check the model and Google Search grounding quotas in the same Google AI Studio project.",
-          gemini: {
-            model,
-            code: result.error?.code ?? response.status,
-            status: result.error?.status ?? "RESOURCE_EXHAUSTED",
-            message,
-            details: result.error?.details ?? []
-          }
-        }, {
-          status: 429,
-          headers: { "Cache-Control": "no-store" }
-        });
+          error: "Groq rate limit or quota reached for " + model + ". Please wait and retry, or check the Groq Console limits for this model.",
+          groq: { model, status: response.status, type: result.error?.type, code: result.error?.code, message }
+        }, { status: 429, headers: { "Cache-Control": "no-store" } });
       }
       if (response.status === 401 || response.status === 403) {
-        return jsonError("Gemini rejected the API key or the key does not have access to this model. Check GEMINI_API_KEY and the Gemini API project. " + message, 503);
+        return jsonError("Groq rejected the API key or access to this model. Check GROQ_API_KEY and your Groq project. " + message, 503);
       }
       return jsonError(message, 502);
     }
 
-    const candidate = result.candidates?.[0];
-    const responseText = candidate?.content?.parts
-      ?.map(part => part.text || "")
-      .join("")
-      .trim();
+    const candidate = result.choices?.[0];
+    const responseText = candidate?.message?.content?.trim();
 
     if (!responseText) {
-      const reason = candidate?.finishReason || result.promptFeedback?.blockReason;
       return jsonError(
-        reason
-          ? "Gemini could not complete route research (" + reason + "). Please try again."
-          : "Gemini returned an empty response. Please try again."
+        candidate?.finish_reason
+          ? "Groq could not complete route research (" + candidate.finish_reason + "). Please try again."
+          : "Groq returned an empty response. Please try again."
       );
     }
 
     const modelSuggestions = parseSuggestions(responseText);
     if (!modelSuggestions || modelSuggestions.length !== 3) {
-      return jsonError("Gemini did not return exactly three valid route suggestions. Please regenerate.");
+      return jsonError("Groq did not return exactly three valid route suggestions. Please regenerate.");
     }
 
     const seenCallsigns = new Set<string>();
@@ -210,18 +188,18 @@ export async function POST(request: Request) {
       const destination = typeof item.destinationIcao === "string" ? item.destinationIcao.trim().toUpperCase() : "";
 
       if (!/^[A-Z0-9]{2,10}$/.test(callsign) || seenCallsigns.has(callsign)) {
-        throw Object.assign(new Error("Gemini returned a missing or duplicate flight number. Please regenerate."), { status: 502 });
+        throw Object.assign(new Error("Groq returned a missing or duplicate flight number. Please regenerate."), { status: 502 });
       }
       if (airline.toLowerCase() === "jetblue" && !/^B6\d{1,4}$/.test(callsign)) {
         throw Object.assign(new Error("JetBlue flight numbers must use the B6 airline designator followed by digits. Please regenerate."), { status: 502 });
       }
       if (!/^[A-Z]{4}$/.test(origin) || !/^[A-Z]{4}$/.test(destination) || origin === destination) {
-        throw Object.assign(new Error("Gemini returned an invalid airport pair. Please regenerate."), { status: 502 });
+        throw Object.assign(new Error("Groq returned an invalid airport pair. Please regenerate."), { status: 502 });
       }
 
       const route = origin + "-" + destination;
       if (seenRoutes.has(route)) {
-        throw Object.assign(new Error("Gemini returned a duplicate route. Please regenerate."), { status: 502 });
+        throw Object.assign(new Error("Groq returned a duplicate route. Please regenerate."), { status: 502 });
       }
 
       const from = airportMap.get(origin);
@@ -229,7 +207,7 @@ export async function POST(request: Request) {
       if (!from || !to) {
         const invalid = [!from ? origin : "", !to ? destination : ""].filter(Boolean).join(", ");
         throw Object.assign(
-          new Error("Gemini selected airport code(s) not supported by Infinite Flight: " + invalid + ". Please regenerate; only airports in the supplied Infinite Flight directory can be used."),
+          new Error("Groq selected airport code(s) not supported by Infinite Flight: " + invalid + ". Please regenerate; only airports in the supplied Infinite Flight directory can be used."),
           { status: 502 }
         );
       }
