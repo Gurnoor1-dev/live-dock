@@ -17,7 +17,6 @@ type OperationsData={
  automationAlerts:Array<{id:string;alertType:string;status:string;createdAt:string;claimedByIfcUserId?:string|null}>;
  automation:Record<string,{lastRunAt?:string;status?:string;durationMs?:number;error?:string;result?:{scanned?:number;results?:Array<{error?:string}>;skipped?:boolean;reason?:string}}>;
  reconciliation:{scanned:number;completed:number;expired:number;failed:number;unchanged:number};
- automationAlerts:Array<{id:string;alertType:string;status:string;createdAt:string;claimedByIfcUserId?:string|null}>;
  notificationOutbox:Array<{id:string;eventType:string;entityId:string;status:string;attempts:number;nextAttemptAt?:string|null;createdAt:string}>;
  audit:Array<{id:string;action:string;targetType:string;targetId:string;createdAt:string;actorIfcUserId:string}>;
 };
