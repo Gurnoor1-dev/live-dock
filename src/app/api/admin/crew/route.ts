@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest,NextResponse } from "next/server";
 import { and,desc,eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { appUsers,auditLogs,crewRequests } from "@/lib/db/schema";
+import { activeCrewAssignments,appUsers,auditLogs,crewRequests } from "@/lib/db/schema";
 import { ifFetch,ORGANIZATION_ID,requireIFSession,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
 type Crew={userId:string;username?:string|null;role:number};
 type Schedule={id:string;callsign:string;aircraftId:string;status:number;originIcao:string;destinationIcao:string;crew?:Crew[]};
@@ -29,8 +29,44 @@ export async function GET(){
 export async function POST(request:NextRequest){
  try{
   const {session,identity}=await requireIFSession();await requireOrganizationAdmin(session);
-  const body=await request.json().catch(()=>({})) as {action?:string;scheduleId?:string;pilotId?:string;role?:number};
+  const body=await request.json().catch(()=>({})) as {action?:string;scheduleId?:string;pilotId?:string;role?:number;requestId?:string};
   const action=String(body.action||""),scheduleId=String(body.scheduleId||""),pilotId=String(body.pilotId||"");
+  if(action==="approve"||action==="reject"){
+   const requestId=String(body.requestId||"");if(!/^[0-9a-f-]{36}$/i.test(requestId))return NextResponse.json({error:"Choose a valid crew request."},{status:400});
+   const db=getDb(),[crewRequest]=await db.select().from(crewRequests).where(eq(crewRequests.id,requestId)).limit(1);
+   if(!crewRequest||crewRequest.status!=="pending")return NextResponse.json({error:"This request is no longer awaiting a decision."},{status:409});
+   const lock=await db.update(crewRequests).set({status:"processing",decidedByIfcUserId:identity.id}).where(and(eq(crewRequests.id,requestId),eq(crewRequests.status,"pending"))).returning({id:crewRequests.id});
+   if(!lock.length)return NextResponse.json({error:"Another administrator has already processed this request."},{status:409});
+   if(action==="reject"){
+    await db.update(crewRequests).set({status:"rejected",decidedAt:new Date()}).where(eq(crewRequests.id,requestId));
+    if(crewRequest.seat==="captain"){
+     await db.update(crewRequests).set({seat:"captain",failureCode:null}).where(and(eq(crewRequests.scheduleId,crewRequest.scheduleId),eq(crewRequests.seat,"first_officer"),eq(crewRequests.status,"pending")));
+    }
+    await db.insert(auditLogs).values({id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_rejected",targetType:"crew_request",targetId:requestId,metadata:{seat:crewRequest.seat,pilotIfcUserId:crewRequest.pilotIfcUserId,source:"crew_management"}});
+    return NextResponse.json({success:true});
+   }
+   try{
+    const raw=await ifFetch<Schedule[]|{items?:Schedule[]}>(`/live/organizations/${ORGANIZATION_ID}/schedules?page=1&pageSize=100`,session);
+    const schedule=unwrap(raw).find(s=>s.id===crewRequest.scheduleId);
+    if(!schedule||![1,2,3,4].includes(schedule.status))throw new Error("Schedule is no longer available for crew assignment.");
+    const role=crewRequest.seat==="captain"?0:1;
+    if(role===1&&!(schedule.crew||[]).some(c=>c.role===0))throw new Error("A Captain must be assigned in Infinite Flight before a First Officer request can be approved.");
+    const occupant=(schedule.crew||[]).find(c=>c.role===role);
+    if(occupant&&occupant.userId!==crewRequest.pilotIfcUserId)throw new Error("That seat has since been assigned to another pilot.");
+    if(!occupant)await ifFetch(`/live/schedules/${schedule.id}/crew/${crewRequest.pilotIfcUserId}`,session,{method:"PUT",body:JSON.stringify({role})});
+    await db.update(crewRequests).set({status:"approved",decidedAt:new Date(),failureCode:null}).where(eq(crewRequests.id,requestId));
+    await db.update(activeCrewAssignments).set({status:"released"}).where(and(eq(activeCrewAssignments.scheduleId,schedule.id),eq(activeCrewAssignments.seat,crewRequest.seat),eq(activeCrewAssignments.status,"assigned")));
+    await db.insert(activeCrewAssignments).values({id:randomUUID(),scheduleId:schedule.id,aircraftId:crewRequest.aircraftId,pilotIfcUserId:crewRequest.pilotIfcUserId,seat:crewRequest.seat,requestId,status:"assigned"});
+    await db.insert(auditLogs).values([
+     {id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_approved",targetType:"crew_request",targetId:requestId,metadata:{seat:crewRequest.seat,pilotIfcUserId:crewRequest.pilotIfcUserId,source:"crew_management"}},
+     {id:randomUUID(),actorIfcUserId:identity.id,action:"crew_request_approved",targetType:"pilot",targetId:crewRequest.pilotIfcUserId,metadata:{scheduleId:schedule.id,callsign:schedule.callsign,seat:crewRequest.seat}}
+    ]);
+    return NextResponse.json({success:true});
+   }catch(error){
+    await db.update(crewRequests).set({status:"failed",failureCode:error instanceof Error?error.message.slice(0,180):"assignment_failed"}).where(eq(crewRequests.id,requestId)).catch(()=>undefined);
+    throw error;
+   }
+  }
   if(!["assign","remove"].includes(action)||!/^[0-9a-f-]{36}$/i.test(scheduleId)||!/^[0-9a-f-]{36}$/i.test(pilotId))return NextResponse.json({error:"Choose a valid schedule, pilot and crew action."},{status:400});
   const [scheduleRaw,memberRaw]=await Promise.all([
    ifFetch<Schedule[]|{items?:Schedule[]}>(`/live/organizations/${ORGANIZATION_ID}/schedules?page=1&pageSize=100`,session),
