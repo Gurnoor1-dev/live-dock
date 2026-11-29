@@ -84,7 +84,7 @@ export async function GET(request:Request){
   const canManage=Number(organization.role)===1||Number(organization.role)===2;
   const [userRows,requests,codeRows,integrationRows,features,operatorRows,stickyRows,stickyPanel,gallery]=await Promise.all([
    getDb().select().from(appUsers),
-   getDb().select({scheduleId:crewRequests.scheduleId,seat:crewRequests.seat,status:crewRequests.status}).from(crewRequests).where(inArray(crewRequests.status,["pending","processing"])),
+   getDb().select({scheduleId:crewRequests.scheduleId,seat:crewRequests.seat,status:crewRequests.status}).from(crewRequests).where(inArray(crewRequests.status,["pending","processing","approved"])),
    getDb().select({id:applicationCodes.id,issuedToIfcUserId:applicationCodes.issuedToIfcUserId,createdAt:applicationCodes.createdAt,expiresAt:applicationCodes.expiresAt,usedAt:applicationCodes.usedAt,usedByIfcUserId:applicationCodes.usedByIfcUserId,revokedAt:applicationCodes.revokedAt}).from(applicationCodes).orderBy(applicationCodes.createdAt),
    getDb().select().from(discordIntegrations).where(eq(discordIntegrations.id,"virtual-blue")).limit(1),
    getDb().select().from(featureSettings),
