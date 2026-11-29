@@ -7,7 +7,7 @@ export const maxDuration=60;
 
 function authorized(request:NextRequest){
  const secrets=[process.env.CRON_SECRET,process.env.NEON_CRON_SECRET].filter((value):value is string=>Boolean(value));
- const value=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,"");
+ const value=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");
  return Boolean(value&&secrets.some(secret=>secret.length===value.length&&timingSafeEqual(Buffer.from(secret),Buffer.from(value))));
 }
 
