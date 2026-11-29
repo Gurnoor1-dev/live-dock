@@ -97,7 +97,7 @@ export async function POST(request: Request) {
       "Use your best available knowledge of current airline schedules. Prefer routes known to be actively served; exclude announced-only, historical, charter, and clearly discontinued routes. Do not claim live verification or invent certainty.",
       "Return a published flight number for each route where possible. callsign is the airline flight number. For JetBlue use B6 followed by the published digits.",
       "Every originIcao and destinationIcao MUST be copied exactly from this allowed Infinite Flight ICAO list. Never invent or convert codes. If a real route cannot be represented by two listed airports, choose a different route.",
-      "flightType must be 1. Return exactly 3 unique routes as JSON with a top-level suggestions array.", \"flightType\": 1, \"originIcao\": \"XXXX\", \"destinationIcao\": \"YYYY\" }] }.",
+      "flightType must be 1. Return exactly 3 unique route objects inside a top-level suggestions array.",
       "Allowed ICAO codes: " + airportDirectory
     ].join("\n");
 
