@@ -44,6 +44,11 @@ export function OrganisationDockPage(){
    .finally(()=>{if(!controller.signal.aborted)setOperationsLoading(false)});
   return()=>controller.abort();
  },[active,canManage,refreshKey]);
+ useEffect(()=>{
+  if(active!=="Organisation Dock"||!canManage)return;
+  const interval=window.setInterval(()=>setRefreshKey(value=>value+1),60_000);
+  return()=>window.clearInterval(interval);
+ },[active,canManage]);
  const hubCodes=useMemo(()=>{const counts=new Map<string,number>();for(const s of schedules){for(const code of [s.originIcao,s.destinationIcao])if(code)counts.set(code,(counts.get(code)||0)+1)}return [...counts.entries()].sort((x,y)=>y[1]-x[1]).slice(0,3).map(([code])=>code)},[schedules]);
  const hubs=useMemo(()=>{const map=new Map<string,{departures:number;inbounds:number;parked:number}>();for(const icao of hubCodes)map.set(icao,{departures:0,inbounds:0,parked:0});for(const s of schedules.filter(s=>[1,2,3,4].includes(s.status))){for(const [icao,key] of [[s.originIcao,"departures"],[s.destinationIcao,"inbounds"]] as const){const row=map.get(icao);if(row){row[key]++;map.set(icao,row)}}}for(const a of aircraft.filter(item=>item.status===0&&item.visibility!==2&&item.isFleetActiveSlot)){const p=positions[a.id];if(!p?.isOnGround)continue;for(const [icao,point] of Object.entries(airportPoints)){const lat=(p.latitude-point.latitude)*Math.PI/180,lon=(p.longitude-point.longitude)*Math.PI/180;const h=Math.sin(lat/2)**2+Math.cos(point.latitude*Math.PI/180)*Math.cos(p.latitude*Math.PI/180)*Math.sin(lon/2)**2;const km=6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));if(km<=15){const row=map.get(icao)||{departures:0,inbounds:0,parked:0};row.parked++;map.set(icao,row);break}}}return [...map.entries()].sort((a,b)=>(b[1].parked+b[1].departures+b[1].inbounds)-(a[1].parked+a[1].departures+a[1].inbounds))},[schedules,aircraft,positions,airportPoints,hubCodes]);
  if(active!=="Organisation Dock"||!organization)return null;
