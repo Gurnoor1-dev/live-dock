@@ -26,7 +26,7 @@ const crewNames=(crew: CrewMember[]|undefined)=>crew?.map(member=>member.usernam
 export function OrganisationDockPage(){
  const {active,organization,aircraft,members,schedules,positions,roleName,dateTime,snapshotData,canManage}=useWorkspace();
  const activity:ActivityFlight[]=snapshotData.activity||[];
- const airportPoints:Record<string,Point>=snapshotData.airportPoints||{};
+ const airportPoints:Record<string,Point>=useMemo(()=>snapshotData.airportPoints||{},[snapshotData.airportPoints]);
  const [operations,setOperations]=useState<OperationsData|null>(null);
  const [operationsLoading,setOperationsLoading]=useState(false);
  const [operationsError,setOperationsError]=useState("");
