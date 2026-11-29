@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and,eq,inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { adminOperatorCredentials,appSettings,appUsers,automationAlerts,crewRequests,discordIntegrations,featureSettings,notificationOutbox } from "@/lib/db/schema";
+import { activeCrewAssignments,adminOperatorCredentials,appSettings,appUsers,auditLogs,automationAlerts,crewRequests,discordIntegrations,featureSettings,notificationOutbox } from "@/lib/db/schema";
 import { getIFRateLimit,ifFetch,ORGANIZATION_ID,requireOrganizationAdmin } from "@/lib/infinite-flight/server";
 import type { IFSession } from "@/lib/infinite-flight/session";
 import { openSecret,sealSecret } from "@/lib/security/secret-box";
@@ -23,10 +23,70 @@ function safeBatchSize(remaining:number,perAircraftCalls:number){return Math.min
 async function nextAircraftBatch(worker:string,aircraft:Aircraft[],count:number){if(!aircraft.length)return[];const key="automation_cursor_"+worker;const [saved]=await getDb().select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,key)).limit(1);const last=String((saved?.value as {lastId?:string}|undefined)?.lastId||"");const index=aircraft.findIndex(item=>item.id===last);const start=(index+1)%aircraft.length;const selected=Array.from({length:Math.min(count,aircraft.length)},(_,offset)=>aircraft[(start+offset)%aircraft.length]);const lastItem=selected[selected.length-1];await getDb().insert(appSettings).values({key,value:{lastId:lastItem.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{lastId:lastItem.id},updatedAt:new Date()}});return selected}
 function scheduleInfo(s:Schedule,registration:string){const type=({1:"Passenger flight",2:"Charter flight",3:"Cargo flight",4:"Training flight"} as Record<number,string>)[s.flightType]||"Scheduled flight";const departure=s.isTimeless?"Anytime":s.scheduledDepartureUtc&&!s.scheduledDepartureUtc.startsWith("0001-")?`<t:${Math.floor(new Date(s.scheduledDepartureUtc).getTime()/1000)}:F>`:"Anytime";return `**Flight Number:** ${s.callsign}\n**Flight Type:** ${type}\n**Aircraft:** ${registration}\n**Route:** ${s.originIcao} → ${s.destinationIcao}\n**Departure:** ${departure}\n**Captain:** ${s.crew?.find(c=>c.role===0)?.username||"Open"}\n**First Officer:** ${s.crew?.find(c=>c.role===1)?.username||"Open"}`}
 async function openAlert(alertKey:string,alertType:"auto_crew"|"schedule_reviser",aircraftId:string,scheduleId:string){const db=getDb();const [old]=await db.select().from(automationAlerts).where(eq(automationAlerts.alertKey,alertKey)).limit(1);if(old){if(["open","processing","claimed"].includes(old.status))return null;await db.update(automationAlerts).set({status:"open",discordMessageId:null,claimedByIfcUserId:null,createdAt:new Date()}).where(eq(automationAlerts.id,old.id));return old.id}const id=randomUUID();const result=await db.insert(automationAlerts).values({id,alertKey,alertType,aircraftId,scheduleId,status:"open"}).onConflictDoNothing().returning({id:automationAlerts.id});return result[0]?.id||null}
+
+type ReconcileSchedule=Schedule;
+export async function runCrewReconciliation(session?:IFSession,scheduleRows?:Schedule[]){
+ const db=getDb();
+ const operator=session?{session}:await admin();
+ const schedules=scheduleRows||(await fleetData(operator.session)).schedules;
+ const byId=new Map(schedules.map(item=>[item.id,item]));
+ const rows=await db.select().from(crewRequests);
+ const now=Date.now();
+ const counts={completed:0,expired:0,failed:0,unchanged:0};
+ for(const request of rows){
+  if(!["pending","processing","approved","failed"].includes(request.status))continue;
+  const schedule=byId.get(request.scheduleId);
+  const role=request.seat==="captain"?0:1;
+  const occupant=schedule?.crew?.find(member=>member.role===role);
+  if(occupant?.userId===request.pilotIfcUserId&&["pending","processing","approved","failed"].includes(request.status)){
+   if(request.status!=="completed"){
+    const changed=await db.update(crewRequests).set({status:"completed",failureCode:null,decidedAt:request.decidedAt||new Date()}).where(and(eq(crewRequests.id,request.id),eq(crewRequests.status,request.status))).returning({id:crewRequests.id});
+    if(changed.length){
+     const [active]=await db.select({id:activeCrewAssignments.id}).from(activeCrewAssignments).where(and(eq(activeCrewAssignments.scheduleId,request.scheduleId),eq(activeCrewAssignments.pilotIfcUserId,request.pilotIfcUserId),eq(activeCrewAssignments.status,"assigned"))).limit(1);
+     if(!active){
+      await db.update(activeCrewAssignments).set({status:"released"}).where(and(eq(activeCrewAssignments.scheduleId,request.scheduleId),eq(activeCrewAssignments.seat,request.seat),eq(activeCrewAssignments.status,"assigned")));
+      await db.insert(activeCrewAssignments).values({id:randomUUID(),scheduleId:request.scheduleId,aircraftId:request.aircraftId,pilotIfcUserId:request.pilotIfcUserId,seat:request.seat,requestId:request.id,status:"assigned"});
+     }
+     await db.insert(auditLogs).values({id:randomUUID(),actorIfcUserId:"system:crew-reconciliation",action:"crew_request_reconciled",targetType:"crew_request",targetId:request.id,metadata:{status:"completed",seat:request.seat}});
+     counts.completed++;
+    }
+   }
+   continue;
+  }
+  if(!["pending","processing","approved"].includes(request.status)){counts.unchanged++;continue;}
+  const age=now-new Date(request.createdAt).getTime();
+  let nextStatus:string|undefined;
+  let reason:string|undefined;
+  if(!schedule){nextStatus="expired";reason="schedule_removed";}
+  else if(occupant&&occupant.userId!==request.pilotIfcUserId){nextStatus="expired";reason="seat_taken_in_infinite_flight";}
+  else if(["pending","processing"].includes(request.status)&&![1,2,3,4].includes(schedule.status)){nextStatus="expired";reason="schedule_closed";}
+  else if(["pending","processing"].includes(request.status)&&age>24*60*60*1000){nextStatus="expired";reason="request_expired";}
+  else if(request.status==="approved"&&age>15*60*1000){nextStatus="failed";reason="assignment_not_confirmed";}
+  if(!nextStatus){counts.unchanged++;continue;}
+  const changed=await db.update(crewRequests).set({status:nextStatus,failureCode:reason,decidedAt:request.decidedAt||new Date()}).where(and(eq(crewRequests.id,request.id),eq(crewRequests.status,request.status))).returning({id:crewRequests.id});
+  if(changed.length){
+   await db.insert(auditLogs).values({id:randomUUID(),actorIfcUserId:"system:crew-reconciliation",action:"crew_request_reconciled",targetType:"crew_request",targetId:request.id,metadata:{status:nextStatus,reason,seat:request.seat}});
+   counts[nextStatus==="expired"?"expired":"failed"]++;
+  }
+ }
+ return{scanned:rows.length,...counts};
+}
+export async function recordAutomationRun(name:string,startedAt:number,result?:unknown,error?:unknown){
+ const db=getDb();
+ const value={lastRunAt:new Date().toISOString(),durationMs:Math.max(0,Date.now()-startedAt),status:error?"error":"ok",result:error?undefined:result,error:error instanceof Error?error.message:String(error||"")};
+ const key="automation_health:"+name;
+ await db.insert(appSettings).values({key,value,updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value,updatedAt:new Date()}});
+ return value;
+}
+export async function getAutomationHealth(){
+ const rows=await getDb().select({key:appSettings.key,value:appSettings.value}).from(appSettings);
+ return Object.fromEntries(rows.filter(row=>row.key.startsWith("automation_health:")).map(row=>[row.key.slice("automation_health:".length),row.value]));
+}
+
 export async function runAutoCrew(){
  if(!await feature("auto_crew"))return{skipped:true,reason:"disabled"};
  const cfg=await integration();if(!cfg.autoCrewChannelId)return{skipped:true,reason:"channel_missing"};
- const operator=await admin();const {aircraft,schedules}=await fleetData(operator.session);const batchSize=safeBatchSize(operator.quota.remaining,1);if(batchSize<1)return{skipped:true,reason:"rate_limit_budget"};const batch=await nextAircraftBatch("auto_crew",aircraft,batchSize);const results:Array<Record<string,unknown>>=[];
+ const operator=await admin();const {aircraft,schedules}=await fleetData(operator.session);const reconciliation=await runCrewReconciliation(operator.session,schedules);const batchSize=safeBatchSize(operator.quota.remaining,1);if(batchSize<1)return{skipped:true,reason:"rate_limit_budget"};const batch=await nextAircraftBatch("auto_crew",aircraft,batchSize);const results:Array<Record<string,unknown>>=[];
  for(const item of batch){let alertId:string|undefined;try{
   const position=await ifFetch<Position>(`/live/aircraft/${item.id}/position`,operator.session);const parkedAt=Date.parse(position.updatedAt);
   if(position.state!==1||!Number.isFinite(parkedAt)||Date.now()-parkedAt<12*3600000){results.push({registration:item.registration,eligible:false,reason:position.state!==1?"not_on_ground":!Number.isFinite(parkedAt)?"position_timestamp_missing":"parked_less_than_12h",positionState:position.state,updatedAt:position.updatedAt});continue}
@@ -35,7 +95,7 @@ export async function runAutoCrew(){
   const opened=await openAlert(`auto:${item.id}:${next.id}`,"auto_crew",item.id,next.id);if(!opened){results.push({registration:item.registration,duplicate:true});continue}alertId=opened
   const sent=await sendDiscordMessage(cfg.autoCrewChannelId,autoCrewMessage(cfg.autoCrewRoleId||"",alertId,item.registration,scheduleInfo(next,item.registration)));await getDb().update(automationAlerts).set({discordMessageId:sent.id}).where(eq(automationAlerts.id,alertId));results.push({registration:item.registration,alertId});
  }catch(error){if(alertId)await getDb().update(automationAlerts).set({status:"failed"}).where(eq(automationAlerts.id,alertId));results.push({registration:item.registration,error:error instanceof Error?error.message:"scan_failed"});if((error as {status?:number})?.status===429)break}}
- return{scanned:batch.length,results};
+ return{scanned:batch.length,results,reconciliation};
 }
 export async function runScheduleReviser(){
  if(!await feature("schedule_reviser"))return{skipped:true,reason:"disabled"};
@@ -55,14 +115,14 @@ export async function runScheduleReviser(){
 export async function runNotifier(){
  const cfg=await integration();if(!cfg.notifierChannelId)return{skipped:true,reason:"channel_missing"};
  const operator=await admin();const {aircraft,schedules}=await fleetData(operator.session);const batchSize=safeBatchSize(operator.quota.remaining,1);if(batchSize<1)return{skipped:true,reason:"rate_limit_budget"};const batch=await nextAircraftBatch("notifier",aircraft,batchSize);const results:Array<Record<string,unknown>>=[];
- for(const item of batch){let outboxId:string|undefined;try{
+ for(const item of batch){let outboxId:string|undefined;let attemptNumber=1;try{
   const history=await ifFetch<Flight[]|{items?:Flight[]}>(`/live/aircraft/${item.id}/flights?page=1&pageSize=1`,operator.session);const latest=Array.isArray(history)?history[0]:(history.items||[])[0];if(!latest?.id||latest.status!==1||!latest.actualArrivalUtc){results.push({registration:item.registration,eligible:false});continue}
   const key="notifier_cursor_"+item.id;const [cursor]=await getDb().select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,key)).limit(1);const previous=String((cursor?.value as {flightId?:string}|undefined)?.flightId||"");if(!previous){await getDb().insert(appSettings).values({key,value:{flightId:latest.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{flightId:latest.id},updatedAt:new Date()}});results.push({registration:item.registration,initialized:true});continue}if(previous===latest.id){results.push({registration:item.registration,notified:false});continue}
   const next=schedules.filter(s=>s.aircraftId===item.id&&s.status===1&&s.originIcao===latest.destinationIcao).sort((a,b)=>a.sequence-b.sequence)[0];const pilot=next?.crew?.find(c=>c.role===0)||next?.crew?.find(c=>c.role===1);if(!next||!pilot){results.push({registration:item.registration,notified:false,reason:"no_next_leg"});continue}
   const [appUser]=await getDb().select().from(appUsers).where(eq(appUsers.ifcUserId,pilot.userId)).limit(1);if(!appUser?.discordUserId){results.push({registration:item.registration,notified:false,reason:"discord_not_linked"});continue}
-  const [existing]=await getDb().select().from(notificationOutbox).where(eq(notificationOutbox.entityId,latest.id)).limit(1);if(existing?.status==="sent"){results.push({registration:item.registration,duplicate:true});continue}outboxId=existing?.id||randomUUID();if(existing)await getDb().update(notificationOutbox).set({status:"processing",attempts:existing.attempts+1}).where(eq(notificationOutbox.id,outboxId));else await getDb().insert(notificationOutbox).values({id:outboxId,eventType:"notifier",entityId:latest.id,status:"processing",attempts:1});
+  const [existing]=await getDb().select().from(notificationOutbox).where(eq(notificationOutbox.entityId,latest.id)).limit(1);if(existing?.status==="sent"){results.push({registration:item.registration,duplicate:true});continue}if(existing?.status==="processing"){results.push({registration:item.registration,skipped:true,reason:"delivery_in_progress"});continue}if(existing?.nextAttemptAt&&new Date(existing.nextAttemptAt).getTime()>Date.now()){results.push({registration:item.registration,skipped:true,reason:"retry_backoff",nextAttemptAt:existing.nextAttemptAt});continue}outboxId=existing?.id||randomUUID();attemptNumber=(existing?.attempts||0)+1;if(existing)await getDb().update(notificationOutbox).set({status:"processing",attempts:attemptNumber}).where(eq(notificationOutbox.id,outboxId));else await getDb().insert(notificationOutbox).values({id:outboxId,eventType:"notifier",entityId:latest.id,status:"processing",attempts:attemptNumber});
   const previousPilot=latest.pilotFlightTimes?.at(-1)?.username||latest.crew?.at(-1)?.username||"Virtual Blue pilot";await sendDiscordMessage(cfg.notifierChannelId,notifierMessage(previousPilot,item.registration,latest.destinationIcao||"Unknown",next.originIcao,next.destinationIcao,appUser.discordUserId));await getDb().update(notificationOutbox).set({status:"sent"}).where(eq(notificationOutbox.id,outboxId));await getDb().insert(appSettings).values({key,value:{flightId:latest.id},updatedAt:new Date()}).onConflictDoUpdate({target:appSettings.key,set:{value:{flightId:latest.id},updatedAt:new Date()}});results.push({registration:item.registration,notified:true});
- }catch(error){if(outboxId)await getDb().update(notificationOutbox).set({status:"failed",nextAttemptAt:new Date(Date.now()+60000)}).where(eq(notificationOutbox.id,outboxId));results.push({registration:item.registration,error:error instanceof Error?error.message:"notifier_failed"})}}
+ }catch(error){if(outboxId){const delay=Math.min(60*60*1000,30*1000*Math.pow(2,Math.min(attemptNumber-1,7)));await getDb().update(notificationOutbox).set({status:"failed",nextAttemptAt:new Date(Date.now()+delay)}).where(eq(notificationOutbox.id,outboxId));}results.push({registration:item.registration,error:error instanceof Error?error.message:"notifier_failed"})}}
  return{scanned:batch.length,results};
 }
 
