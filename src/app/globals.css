@@ -1181,3 +1181,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 @keyframes operations-spin{to{transform:rotate(360deg)}}
 @media(max-width:900px){.operations-two-column{grid-template-columns:1fr}}
 @media(max-width:600px){.operations-control-card>.section-head{align-items:flex-start}.operations-control-card>.section-head .outline-button{padding:0 9px;font-size:9px}.operations-panel{padding:12px}.operations-reconciliation{align-items:flex-start;flex-wrap:wrap}.operations-reconciliation .status-pill{margin-left:28px}.operations-footnote{text-align:left}}
+
+.status-pill.retrying{background:var(--blue-soft);color:var(--blue)}
