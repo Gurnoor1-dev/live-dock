@@ -472,7 +472,7 @@ export function InfiniteFlightDashboard({initialPage="Home"}:{initialPage?:Tab}=
     galleryFile,setGalleryFile,uploadAircraftPhoto,deleteAircraftPhoto,roleName
   };
 
-  if(auth==="checking")return <main className="auth-page"><div className="auth-card"><Image src={vbLogo} alt="Virtual Blue" className="brand-logo" priority/><h1>Preparing your flight deck</h1><p className="muted">Checking your Infinite Flight session…</p></div></main>;
+  if(auth==="checking")return <main className="auth-page"><header className="landing-header"><Link href="/" className="landing-brand" aria-label="Virtual Blue home"><Image src={vbLogo} alt="Virtual Blue" className="landing-vb-logo" priority/></Link><nav className="landing-header-veyro" aria-label="Flight deck links"><a href="https://community.infiniteflight.com/t/veyro-pilot-and-atc-analytics-for-infinite-flight/1294083" target="_blank" rel="noopener noreferrer">Community</a><Image src={veyroLiveLogo} alt="Veyro Live"/></nav></header><div className="auth-card"><Image src={vbLogo} alt="Virtual Blue" className="brand-logo" priority/><h1>Preparing your flight deck</h1><p className="muted">Checking your Infinite Flight session…</p></div></main>;
   if(auth==="signed-out")return <main className="landing-page">
     <div className="landing-ambient landing-ambient-a" aria-hidden="true"/>
     <div className="landing-ambient landing-ambient-b" aria-hidden="true"/>
