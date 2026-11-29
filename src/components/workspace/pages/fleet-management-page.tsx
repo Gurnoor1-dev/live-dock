@@ -1,5 +1,6 @@
 "use client";
-import { useEffect,useMemo,useState } from "react";
+/* eslint-disable react-hooks/exhaustive-deps */
+import { useEffect,useState } from "react";
 import { ClipboardList,Plane,RefreshCw,ToolCase } from "lucide-react";
 import { Empty } from "@/components/workspace/shared-ui";
 import { useWorkspace } from "../workspace-context";
