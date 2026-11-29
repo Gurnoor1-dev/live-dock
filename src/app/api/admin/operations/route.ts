@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc,inArray } from "drizzle-orm";
+import { desc } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { auditLogs,automationAlerts,crewRequests,notificationOutbox } from "@/lib/db/schema";
 import { getAutomationHealth,runCrewReconciliation } from "@/lib/automation/worker";
