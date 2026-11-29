@@ -63,6 +63,9 @@ export async function POST(request:NextRequest){
     const raw=await ifFetch<Schedule[]|{items?:Schedule[]}>(`/live/organizations/${ORGANIZATION_ID}/schedules?page=1&pageSize=100`,session);
     const schedule=unwrap(raw).find(s=>s.id===crewRequest.scheduleId);
     if(!schedule||![1,2,3,4].includes(schedule.status))throw new Error("Schedule is no longer available for crew assignment.");
+    const [fleetSetting]=await db.select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"fleet_management:"+schedule.aircraftId)).limit(1);
+    const availability=String((fleetSetting?.value as {availability?:string}|undefined)?.availability||"operational");
+    if(availability!=="operational")throw new Error("Aircraft is marked "+availability+" in Fleet Management and cannot receive crew assignments.");
     const role=crewRequest.seat==="captain"?0:1;
     if(role===1&&!(schedule.crew||[]).some(c=>c.role===0))throw new Error("A Captain must be assigned in Infinite Flight before a First Officer request can be approved.");
     const occupant=(schedule.crew||[]).find(c=>c.role===role);
@@ -92,6 +95,9 @@ export async function POST(request:NextRequest){
   if(!schedule||![1,2,3,4].includes(schedule.status))return NextResponse.json({error:"This schedule is no longer editable."},{status:409});
   if(!member)return NextResponse.json({error:"This pilot is not a current organisation member."},{status:404});
   if(action==="assign"){
+   const [fleetSetting]=await getDb().select({value:appSettings.value}).from(appSettings).where(eq(appSettings.key,"fleet_management:"+schedule.aircraftId)).limit(1);
+   const availability=String((fleetSetting?.value as {availability?:string}|undefined)?.availability||"operational");
+   if(availability!=="operational")return NextResponse.json({error:"Aircraft is marked "+availability+" in Fleet Management and cannot receive new crew assignments."},{status:409});
    const role=Number(body.role);if(![0,1,2].includes(role))return NextResponse.json({error:"Choose a supported Infinite Flight crew role."},{status:400});
    await ifFetch(`/live/schedules/${scheduleId}/crew/${pilotId}`,session,{method:"PUT",body:JSON.stringify({role})});
   }else{
