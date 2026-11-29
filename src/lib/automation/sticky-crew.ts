@@ -103,7 +103,6 @@ export async function stickyCrewAircraftSelection(discordId:string,values:string
  return {flags:32768|64,allowed_mentions:{parse:[]},components:[
   {type:10,content:"# Your Sticky Crew selection\nChoose one or more live schedules from the aircraft you selected.\n\n"+summary+(legs.length>18?"\n\n…and more schedules are available in the selector.":"")},
   {type:1,components:[{type:3,custom_id:"sticky:schedules",placeholder:"Choose schedules…",min_values:1,max_values:Math.max(1,Math.min(25,options.length)),options}]},
-  {type:1,components:[{type:3,custom_id:"sticky:seat",placeholder:"Choose your crew seat…",min_values:1,max_values:1,options:[{label:"Captain",value:"captain",description:"Request the Captain seat"},{label:"First Officer",value:"first_officer",description:"Request the First Officer seat"}]}]},
   {type:1,components:[{type:2,style:3,label:"Submit crew requests",custom_id:"sticky:confirm"}]}
  ]};
 }
