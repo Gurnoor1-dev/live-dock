@@ -16,6 +16,9 @@ import { IntegrationsPage } from "@/components/workspace/pages/integrations-page
 import { ApplicationsPage } from "@/components/workspace/pages/applications-page";
 import { UserManagementPage } from "@/components/workspace/pages/user-management-page";
 import { FeatureSelectionPage } from "@/components/workspace/pages/feature-selection-page";
+import { CrewManagementPage } from "@/components/workspace/pages/crew-management-page";
+import { PilotProfilesPage } from "@/components/workspace/pages/pilot-profiles-page";
+import { FleetManagementPage } from "@/components/workspace/pages/fleet-management-page";
 import { WorkspaceProvider } from "@/components/workspace/workspace-context";
 import { OnboardingGate } from "@/components/workspace/onboarding-gate";
 import { updateCachedPilotProfile } from "@/lib/client/pilot-profile";
@@ -34,7 +37,7 @@ type Crew={userId:string;username:string|null;role:number};
 type Schedule={id:string;status:number;callsign:string;organizationId:string;aircraftId:string;flightType:number;originIcao:string;destinationIcao:string;isTimeless:boolean;scheduledDepartureUtc:string;scheduledArrivalUtc:string;briefing:string|null;flightPlan:string|null;crew:Crew[];sequence:number};
 type FlightHistoryCrewMember={username?:string|null;userId?:string};
 type FlightHistoryRecord={id?:string;callsign?:string;actualDepartureUtc?:string;actualArrivalUtc?:string;originIcao?:string;destinationIcao?:string;flightTimeMinutes?:number;crew?:FlightHistoryCrewMember[]};
-type Tab="Home"|"Schedules"|"My Flights"|"Organisation Dock"|"Admin Schedules"|"Edit Schedules"|"Integrations"|"Applications"|"User Management"|"Feature Selection"|"History";
+type Tab="Home"|"Schedules"|"My Flights"|"Organisation Dock"|"Admin Schedules"|"Edit Schedules"|"Integrations"|"Applications"|"User Management"|"Feature Selection"|"History"|"Crew Management"|"Pilot Profiles"|"Fleet Management";
 type Position={id:string;state:number;isOnGround:boolean;latitude:number;longitude:number;altitude:number;heading:number;speed:number;verticalSpeed:number;lastPilotId?:string;lastPilotUsername?:string;updatedAt:string;airportIcao?:string;airportName?:string};
 type AircraftType={id:string;name:string};
 type AirportRecord={icao?:string;icaoCode?:string;code?:string;name?:string;latitude?:number;longitude?:number;location?:{latitude?:number;longitude?:number}};
@@ -70,7 +73,10 @@ const PAGE_ROUTES:Record<Tab,string>={
   "Applications":"/admin/applications",
   "User Management":"/admin/users",
   "Feature Selection":"/admin/features",
-  "History":"/history"
+  "History":"/history",
+  "Crew Management":"/admin/crew",
+  "Pilot Profiles":"/pilots",
+  "Fleet Management":"/admin/fleet"
 };
 
 async function api(path:string,init:RequestInit={}) {
@@ -517,13 +523,13 @@ export function InfiniteFlightDashboard({initialPage="Home"}:{initialPage?:Tab}=
       <div className="sidebar-section">
         <p className="nav-caption">PILOT</p>
         <nav>
-          {([{label:"Home",icon:<Plane size={17}/>},{label:"Schedules",icon:<CalendarDays size={17}/>},{label:"My Flights",icon:<PlaneTakeoff size={17}/>},{label:"Organisation Dock",icon:<Building2 size={17}/>} ] as {label:Tab;icon:ReactNode}[]).map(item=><button key={item.label} className={active===item.label?"nav-item active":"nav-item"} onClick={()=>navigatePage(item.label)}>{item.icon}<span>{item.label}</span></button>)}
+          {([{label:"Home",icon:<Plane size={17}/>},{label:"Schedules",icon:<CalendarDays size={17}/>},{label:"My Flights",icon:<PlaneTakeoff size={17}/>},{label:"Organisation Dock",icon:<Building2 size={17}/>},{label:"Pilot Profiles",icon:<UserRoundCog size={17}/>} ] as {label:Tab;icon:ReactNode}[]).map(item=><button key={item.label} className={active===item.label?"nav-item active":"nav-item"} onClick={()=>navigatePage(item.label)}>{item.icon}<span>{item.label}</span></button>)}
         </nav>
       </div>
       {canManage&&<div className="sidebar-section admin-sidebar-section">
         <p className="nav-caption">ADMIN</p>
         <nav>
-          {([{label:"Schedules",tab:"Admin Schedules" as Tab,icon:<CalendarDays size={17}/>},{label:"Edit Schedules",tab:"Edit Schedules" as Tab,icon:<ArrowUpRight size={17}/>},{label:"Integrations",tab:"Integrations" as Tab,icon:<Plug size={17}/>},{label:"Applications",tab:"Applications" as Tab,icon:<ClipboardList size={17}/>},{label:"User Management",tab:"User Management" as Tab,icon:<UserRoundCog size={17}/>},{label:"Feature Selection",tab:"Feature Selection" as Tab,icon:<SlidersHorizontal size={17}/>}]).map(item=><button key={item.tab} className={active===item.tab?"nav-item active":"nav-item"} onClick={()=>navigatePage(item.tab)}>{item.icon}<span>{item.label}</span></button>)}
+          {([{label:"Schedules",tab:"Admin Schedules" as Tab,icon:<CalendarDays size={17}/>},{label:"Edit Schedules",tab:"Edit Schedules" as Tab,icon:<ArrowUpRight size={17}/>},{label:"Integrations",tab:"Integrations" as Tab,icon:<Plug size={17}/>},{label:"Applications",tab:"Applications" as Tab,icon:<ClipboardList size={17}/>},{label:"User Management",tab:"User Management" as Tab,icon:<UserRoundCog size={17}/>},{label:"Feature Selection",tab:"Feature Selection" as Tab,icon:<SlidersHorizontal size={17}/>},{label:"Crew Management",tab:"Crew Management" as Tab,icon:<Users size={17}/>},{label:"Fleet Management",tab:"Fleet Management" as Tab,icon:<Plane size={17}/>}]).map(item=><button key={item.tab} className={active===item.tab?"nav-item active":"nav-item"} onClick={()=>navigatePage(item.tab)}>{item.icon}<span>{item.label}</span></button>)}
         </nav>
       </div>}
 
@@ -533,7 +539,7 @@ export function InfiniteFlightDashboard({initialPage="Home"}:{initialPage?:Tab}=
       <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={()=>setMobileNav(true)} aria-label="Open menu"><Menu size={19}/></button><a className="topbar-brand-button" href="https://community.infiniteflight.com/t/veyro-pilot-and-atc-analytics-for-infinite-flight/1294083" target="_blank" rel="noopener noreferrer" aria-label="Visit Veyro on the Infinite Flight Community" title="Veyro · Infinite Flight Community"><Image src={veyroLiveLogo} alt="Veyro Live" priority/></a></div><div className="topbar-actions"><button className="icon-button" onClick={()=>void refresh(true)} aria-label="Refresh Infinite Flight data" title="Refresh"><RefreshCw size={16}/></button><button className={`theme-switch ${theme}`} onClick={()=>setTheme(theme==="light"?"dark":"light")} aria-label={`Switch to ${theme==="light"?"dark":"light"} theme`} aria-pressed={theme==="dark"} title={`Switch to ${theme==="light"?"dark":"light"} theme`}><span className="theme-switch-copy"><span className="theme-switch-icon">{theme==="light"?<Sun size={15}/>:<Moon size={15}/>}</span></span><span className="theme-switch-track" aria-hidden="true"><span className="theme-switch-thumb"/></span></button></div></header>
       {profileOpen&&<><button className="profile-popover-backdrop" aria-label="Close profile menu" onClick={()=>setProfileOpen(false)}/><div className="profile-popover"><button className="profile-popover-close" aria-label="Close profile menu" onClick={()=>setProfileOpen(false)}><X size={16}/></button><div className="profile-popover-head"><span className="avatar">{(profileName||"IF").slice(0,2).toUpperCase()}</span><div><b>{profileName}</b><small>{profileRole!==null?roleName(profileRole):"Virtual Blue member"}</small></div></div><form className="profile-link-form" onSubmit={saveDiscordProfile}><label>Discord User ID<input required inputMode="numeric" pattern="[0-9]{17,20}" value={discordUserId} onChange={event=>setDiscordUserId(event.target.value)} placeholder="17–20 digit Discord ID"/></label><label>Discord username<input value={discordUsername} onChange={event=>setDiscordUsername(event.target.value)} placeholder="@username"/></label><button className="primary-button" type="submit" disabled={profileSaving}>{profileSaving?"Saving…":"Save Discord account"}</button>{profileNotice&&<small className="profile-inline-notice">{profileNotice}</small>}</form><button className="signout-button" onClick={signOut} disabled={busy}><LogOut size={15}/> Sign out</button></div></>}
       <div className="content">
-        <div className="page-heading"><div><p className="eyebrow">VIRTUAL BLUE · INFINITE FLIGHT LIVE</p><h1>{active==="Admin Schedules"?"Schedules":active==="Edit Schedules"?"Edit Schedules":active}</h1><p className="muted">{active==="Home"?"Your Virtual Blue operations overview and live fleet picture.":active==="Schedules"?"Explore published Virtual Blue schedules and available crew positions.":active==="My Flights"?"Your flight activity, crew assignments and booked upcoming legs.":active==="Organisation Dock"?"Your organisation profile, airline information and operational reference.":active==="Admin Schedules"?"Publish schedules and operate schedule automations.":active==="Edit Schedules"?"Advanced editing, flight plans, crew assignments and aircraft schedule sequencing.":active==="Integrations"?"Configure Discord connections, channels and automated operational messages.":active==="Applications"?"Review pilot applications and approve eligible Infinite Flight usernames.":active==="User Management"?"Manage approved app accounts and the wider organisation pilot directory.":active==="Feature Selection"?"Enable or disable optional premium organisation features.":"Aircraft flight history."}</p></div><div className="heading-actions"><span className="date-chip"><CalendarDays size={15}/>{new Intl.DateTimeFormat("en",{dateStyle:"medium"}).format(new Date())}</span></div></div>
+        <div className="page-heading"><div><p className="eyebrow">VIRTUAL BLUE · INFINITE FLIGHT LIVE</p><h1>{active==="Admin Schedules"?"Schedules":active==="Edit Schedules"?"Edit Schedules":active}</h1><p className="muted">{active==="Home"?"Your Virtual Blue operations overview and live fleet picture.":active==="Schedules"?"Explore published Virtual Blue schedules and available crew positions.":active==="My Flights"?"Your flight activity, crew assignments and booked upcoming legs.":active==="Organisation Dock"?"Your organisation profile, airline information and operational reference.":active==="Admin Schedules"?"Publish schedules and operate schedule automations.":active==="Edit Schedules"?"Advanced editing, flight plans, crew assignments and aircraft schedule sequencing.":active==="Integrations"?"Configure Discord connections, channels and automated operational messages.":active==="Applications"?"Review pilot applications and approve eligible Infinite Flight usernames.":active==="User Management"?"Manage approved app accounts and the wider organisation pilot directory.":active==="Crew Management"?"Manage live crew assignments, pilot membership and booking requests.":active==="Pilot Profiles"?"Review your pilot record, flight assignments and crew activity.":active==="Fleet Management"?"Maintain aircraft availability, maintenance history and internal notes.":active==="Feature Selection"?"Enable or disable optional premium organisation features.":"Aircraft flight history."}</p></div><div className="heading-actions"><span className="date-chip"><CalendarDays size={15}/>{new Intl.DateTimeFormat("en",{dateStyle:"medium"}).format(new Date())}</span></div></div>
         {error&&<p className="form-error" role="alert">{error}</p>}{notice&&<p className="form-success" role="status">{notice}</p>}
         {!organization&&<section className="section-card"><div className="empty-state"><span className="empty-icon"><Compass size={20}/></span><b>Virtual Blue workspace unavailable</b><p>This Infinite Flight account could not access the configured Virtual Blue organisation. Confirm that your account is a member and has the required API permissions, then try again.</p><button className="outline-button" onClick={()=>void loadOrganization()} disabled={busy}>{busy?"Connecting…":"Retry connection"}</button></div></section>}
         {organization&&<WorkspaceProvider value={workspaceValue}>
@@ -548,6 +554,9 @@ export function InfiniteFlightDashboard({initialPage="Home"}:{initialPage?:Tab}=
           {active==="Applications"&&<ApplicationsPage/>}
           {active==="User Management"&&<UserManagementPage/>}
           {active==="Feature Selection"&&<FeatureSelectionPage/>}
+          {active==="Crew Management"&&<CrewManagementPage/>}
+          {active==="Pilot Profiles"&&<PilotProfilesPage/>}
+          {active==="Fleet Management"&&<FleetManagementPage/>}
         </WorkspaceProvider>}
         <footer className="footer"><span>© {new Date().getFullYear()} Virtual Blue</span><span className="dashboard-powered"><span>Powered by</span><Image src={veyroLiveLogo} alt="Veyro" className="dashboard-veyro-logo"/></span><span>Infinite Flight Public API v3 · Live data</span></footer>
       </div>
