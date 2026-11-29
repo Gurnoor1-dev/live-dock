@@ -14,7 +14,7 @@ function aircraftStatus(item:AircraftStatusInput,pos:PositionStatusInput|undefin
   if(item.visibility===2)return {label:"Hangared",tone:"hangared"};
   if(!pos)return {label:"Position unavailable",tone:"offline"};
   const age=pos.updatedAt&&now?now-new Date(pos.updatedAt).getTime():0;
-  if((pos.state===1||pos.state===4)&&age>18*60*60*1000)return {label:"Inactive · 18h+",tone:"inactive"};
+  if((pos.state===1||pos.state===4)&&age>12*60*60*1000)return {label:"Inactive · 12h+",tone:"inactive"};
   if(pos.state===2)return {label:"In flight",tone:"flight"};
   if(pos.state===4)return {label:"Stopped",tone:"stopped"};
   if(pos.state===1)return {label:"On ground",tone:"ground"};
@@ -44,7 +44,7 @@ export function HomePage(){
   </div>
   <section className="section-card fleet-map-card home-map-card">
    <div className="section-head"><div><p className="eyebrow">VIRTUAL BLUE · LIVE OPERATIONS</p><h2>Live fleet map</h2><p>Aircraft positions refresh every 90 seconds.</p></div><span className="count-pill">{Object.keys(positions).length} live positions</span></div>
-   <div className="map-legend"><span><i className="legend-flight"/>In flight</span><span><i className="legend-ground"/>On ground</span><span><i className="legend-stopped"/>Stopped</span><span><i className="legend-inactive"/>Inactive 18h+</span><span><i className="legend-hangared"/>Hangared</span></div>
+   <div className="map-legend"><span><i className="legend-flight"/>In flight</span><span><i className="legend-ground"/>On ground</span><span><i className="legend-stopped"/>Stopped</span><span><i className="legend-inactive"/>Inactive 12h+</span><span><i className="legend-hangared"/>Hangared</span></div>
    <div ref={mapContainer} className="fleet-map" aria-label="Virtual Blue live aircraft map"/>
 
   </section>
