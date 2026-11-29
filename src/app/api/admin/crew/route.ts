@@ -46,7 +46,11 @@ export async function POST(request:NextRequest){
    if(!(schedule.crew||[]).some(c=>c.userId===pilotId))return NextResponse.json({error:"This pilot is not assigned to the selected schedule."},{status:409});
    await ifFetch(`/live/schedules/${scheduleId}/crew/${pilotId}`,session,{method:"DELETE"});
   }
-  await getDb().insert(auditLogs).values({id:randomUUID(),actorIfcUserId:identity.id,action:action==="assign"?"crew_member_assigned":"crew_member_removed",targetType:"schedule",targetId:scheduleId,metadata:{pilotId,role:body.role??null,callsign:schedule.callsign}});
+  const actionName=action==="assign"?"crew_member_assigned":"crew_member_removed";
+  await getDb().insert(auditLogs).values([
+   {id:randomUUID(),actorIfcUserId:identity.id,action:actionName,targetType:"schedule",targetId:scheduleId,metadata:{pilotId,role:body.role??null,callsign:schedule.callsign}},
+   {id:randomUUID(),actorIfcUserId:identity.id,action:actionName,targetType:"pilot",targetId:pilotId,metadata:{scheduleId,callsign:schedule.callsign,role:body.role??null}}
+  ]);
   return NextResponse.json({success:true});
  }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Could not update crew assignment."},{status:Number((error as {status?:number})?.status)||500})}
 }
