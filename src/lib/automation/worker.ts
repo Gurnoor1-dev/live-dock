@@ -24,8 +24,8 @@ async function nextAircraftBatch(worker:string,aircraft:Aircraft[],count:number)
 function scheduleInfo(s:Schedule,registration:string){const type=({1:"Passenger flight",2:"Charter flight",3:"Cargo flight",4:"Training flight"} as Record<number,string>)[s.flightType]||"Scheduled flight";const departure=s.isTimeless?"Anytime":s.scheduledDepartureUtc&&!s.scheduledDepartureUtc.startsWith("0001-")?`<t:${Math.floor(new Date(s.scheduledDepartureUtc).getTime()/1000)}:F>`:"Anytime";return `**Flight Number:** ${s.callsign}\n**Flight Type:** ${type}\n**Aircraft:** ${registration}\n**Route:** ${s.originIcao} → ${s.destinationIcao}\n**Departure:** ${departure}\n**Captain:** ${s.crew?.find(c=>c.role===0)?.username||"Open"}\n**First Officer:** ${s.crew?.find(c=>c.role===1)?.username||"Open"}`}
 async function openAlert(alertKey:string,alertType:"auto_crew"|"schedule_reviser",aircraftId:string,scheduleId:string){const db=getDb();const [old]=await db.select().from(automationAlerts).where(eq(automationAlerts.alertKey,alertKey)).limit(1);if(old){if(["open","processing","claimed"].includes(old.status))return null;await db.update(automationAlerts).set({status:"open",discordMessageId:null,claimedByIfcUserId:null,createdAt:new Date()}).where(eq(automationAlerts.id,old.id));return old.id}const id=randomUUID();const result=await db.insert(automationAlerts).values({id,alertKey,alertType,aircraftId,scheduleId,status:"open"}).onConflictDoNothing().returning({id:automationAlerts.id});return result[0]?.id||null}
 
-type ReconcileSchedule=Schedule;
-export async function runCrewReconciliation(session?:IFSession,scheduleRows?:Schedule[]){
+type ReconcileSchedule={id:string;status:number;crew?:Crew[]};
+export async function runCrewReconciliation(session?:IFSession,scheduleRows?:ReconcileSchedule[]){
  const db=getDb();
  const operator=session?{session}:await admin();
  const schedules=scheduleRows||(await fleetData(operator.session)).schedules;
