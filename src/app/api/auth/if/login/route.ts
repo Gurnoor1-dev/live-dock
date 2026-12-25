@@ -16,6 +16,12 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/login?error=configuration", request.url));
   }
 
+  // OAuth cookies are per host: start on the same host the callback returns to.
+  const here = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  if (here && here !== new URL(redirectUri).host) {
+    return NextResponse.redirect(new URL("/api/auth/if/login", redirectUri));
+  }
+
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
