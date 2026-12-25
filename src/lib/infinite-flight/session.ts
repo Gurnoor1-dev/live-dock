@@ -224,7 +224,14 @@ export async function getIFSession(): Promise<IFSession | null> {
     if (!response.ok || !payload.access_token) {
       const invalidGrant = response.status === 400 || response.status === 401;
       if (invalidGrant) {
-        clearSessionCookies(store);
+        // Refresh tokens rotate. Another request, cron or Discord action may have
+        // used this one, so adopt the newer stored token. Never clear cookies here:
+        // that can wipe a session a parallel request has just saved.
+        if (session.identity) {
+          const { loadOperatorSession } = await import("@/lib/infinite-flight/operator-session");
+          const stored = await loadOperatorSession(session.identity.id).catch(() => null);
+          if (stored) { await saveIFSession(stored); return stored; }
+        }
         return null;
       }
       throw new Error("Infinite Flight account verification is temporarily unavailable (HTTP " + response.status + "). Your saved session has been retained.");

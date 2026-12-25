@@ -1231,3 +1231,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 @media(max-width:560px){.management-form-grid{grid-template-columns:1fr}.management-row{align-items:flex-start;flex-wrap:wrap}.management-row .status-pill,.management-row .row-action{margin-left:45px}.pilot-profile-hero{align-items:flex-start;padding:16px}.pilot-profile-avatar{width:48px;height:48px;flex-basis:48px}.pilot-profile-identity h2{font-size:18px}.fleet-management-list{grid-template-columns:1fr}.management-row time{margin-left:45px}}
 
 .crew-request-actions{display:flex;gap:7px;margin-top:7px;flex-wrap:wrap}.crew-request-actions .row-action{font-size:9px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}.crew-request-actions .row-action.danger{color:var(--red)}
+
+/* Flight deck theme: navy ink, sky blue actions, amber marks your place. */
+:root{--bg:#f2f5fa;--surface:#fff;--surface-2:#f7f9fd;--line:#dde4ef;--ink:#0e1b33;--muted:#5b6b86;--blue:#1d5fd6;--blue-dark:#1449a8;--blue-soft:#e8f0fd;--green:#137a53;--green-soft:#e4f5ee;--amber:#96620a;--amber-soft:#fdf1d8;--red:#b93838;--shadow:0 1px 2px rgba(14,27,51,.06),0 12px 32px -20px rgba(14,27,51,.25)}
+.app-frame[data-theme=dark]{--bg:#081122;--surface:#0f1b31;--surface-2:#15233e;--line:#24355a;--ink:#eaf0fb;--muted:#9badcc;--blue:#6ea3ff;--blue-dark:#96bcff;--blue-soft:#182e57;--green:#5fd0a2;--green-soft:#11372c;--amber:#f2bd52;--amber-soft:#3b2d0e;--red:#ff9292}
+.app-frame .sidebar,.app-frame .topbar{background:var(--surface);border-color:var(--line)}
+.app-frame .nav-item.active{background:var(--blue-soft);color:var(--blue);box-shadow:inset 3px 0 0 #e8a62d}
+.app-frame .stat-card,.app-frame .section-card{border-color:var(--line);box-shadow:var(--shadow)}
+.app-frame .page-heading h1{font-size:34px}
+.app-frame .primary-button{background:var(--blue);color:#fff}
+.app-frame[data-theme=dark] .primary-button{color:#081122}
+.app-frame .muted,.app-frame td,.app-frame .nav-item{font-size:13px}
+.app-frame th,.app-frame .eyebrow,.app-frame .nav-caption{font-size:11px}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}

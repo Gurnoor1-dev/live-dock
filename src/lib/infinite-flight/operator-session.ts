@@ -126,21 +126,17 @@ async function refreshSession(ifcUserId: string): Promise<IFSession | null> {
   throw new Error("The administrator session is being refreshed. Please retry in a few seconds.");
 }
 
-/** Load the organisation's explicitly attached operator session from Neon.
- * The caller must already be authenticated. Organisation-admin permissions
- * are checked against the session that will actually be used.
- */
-export async function getStoredOperatorSession(ifcUserId: string): Promise<IFSession | null> {
+/** The only place a stored operator token is refreshed (lease protected). */
+export async function loadOperatorSession(ifcUserId: string): Promise<IFSession | null> {
   const [row] = await getDb().select().from(adminOperatorCredentials)
     .where(eq(adminOperatorCredentials.ifcUserId, ifcUserId)).limit(1);
   if (!row) return null;
+  const session = decodeSession(row.encryptedSession);
+  return session.expiresAt > Date.now() + 90_000 ? session : refreshSession(ifcUserId);
+}
 
-  let session: IFSession | null = decodeSession(row.encryptedSession);
-  if (session.expiresAt <= Date.now() + 90_000) {
-    session = await refreshSession(ifcUserId);
-    if (!session) return null;
-  }
-
-  await requireOrganizationAdmin(session);
+export async function getStoredOperatorSession(ifcUserId: string): Promise<IFSession | null> {
+  const session = await loadOperatorSession(ifcUserId);
+  if (session) await requireOrganizationAdmin(session);
   return session;
 }

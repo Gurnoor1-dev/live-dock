@@ -13,3 +13,39 @@ export const auditLogs=pgTable("audit_logs",{id:text("id").primaryKey(),actorIfc
 export const dispatchBriefings=pgTable("dispatch_briefings",{scheduleId:text("schedule_id").primaryKey(),pilotIfcUserId:text("pilot_ifc_user_id").notNull(),ofpId:text("ofp_id").notNull().unique(),rawXml:text("raw_xml").notNull(),data:jsonb("data").$type<Record<string,unknown>>().notNull(),syncStatus:text("sync_status").notNull().default("pending"),syncError:text("sync_error"),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow()},t=>[index("dispatch_briefings_pilot_idx").on(t.pilotIfcUserId)]);
 export const notificationOutbox=pgTable("notification_outbox",{id:text("id").primaryKey(),eventType:text("event_type").notNull(),entityId:text("entity_id").notNull().unique(),status:text("status").notNull().default("pending"),attempts:integer("attempts").notNull().default(0),nextAttemptAt:timestamp("next_attempt_at",{withTimezone:true}),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow()});
 export const schema={appSettings,appUsers,applicationCodes,crewRequests,activeCrewAssignments,discordIntegrations,featureSettings,adminOperatorCredentials,automationAlerts,auditLogs,notificationOutbox,dispatchBriefings};
+
+export const crewPireps = pgTable("crew_pireps", {
+  id: text("id").primaryKey(),
+  pilotIfcUserId: text("pilot_ifc_user_id").notNull(),
+  pilotName: text("pilot_name"),
+  callsign: text("callsign").notNull(),
+  originIcao: text("origin_icao").notNull(),
+  destinationIcao: text("destination_icao").notNull(),
+  aircraft: text("aircraft").notNull(),
+  minutes: integer("minutes").notNull(),
+  remarks: text("remarks"),
+  status: text("status").notNull().default("pending"),
+  reviewerIfcUserId: text("reviewer_ifc_user_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true })
+});
+
+export const crewPilots = pgTable("crew_pilots", {
+  number: integer("number").primaryKey().generatedAlwaysAsIdentity(),
+  ifcUserId: text("ifc_user_id").notNull().unique()
+});
+export const crewFlights = pgTable("crew_flights", {
+  requestId: text("request_id").primaryKey(),
+  ifcUserId: text("ifc_user_id").notNull(),
+  aircraftId: text("aircraft_id").notNull(),
+  callsign: text("callsign").notNull(),
+  aircraft: text("aircraft").notNull(),
+  origin: text("origin").notNull(),
+  destination: text("destination").notNull(),
+  state: text("state").notNull().default("approved"),
+  dmSent: boolean("dm_sent").notNull().default(false),
+  flightId: text("flight_id"),
+  minutes: integer("minutes"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow()
+});

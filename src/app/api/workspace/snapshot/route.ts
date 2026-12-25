@@ -73,8 +73,8 @@ export async function GET(request:Request){
   if(!airports.length&&airportsValue&&typeof airportsValue==="object"&&!Array.isArray(airportsValue))airports=(airportsValue as {airports?:Airport[]}).airports||[];
   const identityId=identity.id;
   const isCrew=(s:Schedule)=>(s.crew||[]).some(c=>c.userId===identityId);
-  const live=schedules.filter(s=>s.status===6&&isCrew(s));
-  const future=schedules.filter(s=>[1,2,3,4].includes(s.status)&&isCrew(s));
+  const live=schedules.filter(s=>[6,7,10].includes(s.status)&&isCrew(s));
+  const future=schedules.filter(s=>[1,2,3,4,8].includes(s.status)&&isCrew(s));
   const registration=new Map(aircraft.map(a=>[a.id,a.registration]));
   const past=historyRows.flatMap(({aircraft:a,flights})=>flights.filter(f=>f.status===1&&((f.pilotFlightTimes||[]).some(p=>p.userId===identityId)||(f.crew||[]).some(p=>p.userId===identityId))).map(f=>({...f,aircraftRegistration:a.registration}))).sort((a,b)=>new Date(b.actualDepartureUtc||0).getTime()-new Date(a.actualDepartureUtc||0).getTime());
   const activity=historyRows.flatMap(({aircraft:a,flights})=>flights.slice(0,5).map(f=>({...f,aircraftRegistration:a.registration}))).sort((a,b)=>new Date(b.actualDepartureUtc||0).getTime()-new Date(a.actualDepartureUtc||0).getTime()).slice(0,12);

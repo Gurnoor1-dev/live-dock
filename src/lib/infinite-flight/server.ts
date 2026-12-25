@@ -131,7 +131,8 @@ export async function ifFetch<T = unknown>(path: string, session: IFSession, ini
       const suffix = typeof payload.errorCode === "number" ? " [Infinite Flight error " + payload.errorCode + (IF_ERROR_NAMES[payload.errorCode] ? ": " + IF_ERROR_NAMES[payload.errorCode] : "") + "]." : "";
       const detail = diagnostic ? " Details: " + String(diagnostic).slice(0, 700) : "";
       throw Object.assign(new Error(method + " " + path + ": " + (diagnostic || "Infinite Flight API request failed (" + response.status + ").") + suffix + detail), {
-        status: response.status,
+        // An upstream 401 is not a LiveDock sign-out. Passing it through caused a login loop.
+        status: response.status === 401 ? 403 : response.status,
         errorCode: payload.errorCode,
         apiDetails: payload.details ?? payload.errors ?? payload.error ?? null
       });
